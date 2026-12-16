@@ -1,0 +1,296 @@
+package com.drift.todo.ui
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import com.drift.todo.domain.Category
+import com.drift.todo.domain.Priority
+import com.drift.todo.domain.TaskItem
+import com.drift.todo.ui.app.CategoryStudio
+import com.drift.todo.ui.app.TaskEditor
+import com.drift.todo.ui.app.TimeOrbit
+import com.drift.todo.ui.theme.DriftTheme
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+
+class DriftUiTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun taskEditor_acceptsTitleAndSendsNewTaskToSaveCallback() {
+        var saved: TaskItem? = null
+        compose.setContent {
+            DriftTheme {
+                TaskEditor(
+                    initial = null,
+                    initialDue = null,
+                    initialCategory = null,
+                    categories = emptyList(),
+                    busy = false,
+                    onSave = { saved = it },
+                    onComplete = {},
+                    onDelete = {},
+                    onManageCategories = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("放入任务场 ↗").apply {
+            performScrollTo()
+            assertIsNotEnabled()
+        }
+        compose.onNodeWithContentDescription("这一刻，想做什么？")
+            .apply {
+                performScrollTo()
+                performTextInput("  写 Compose 测试  ")
+            }
+        compose.onNodeWithText("放入任务场 ↗").apply {
+            performScrollTo()
+            performClick()
+        }
+
+        compose.runOnIdle {
+            assertEquals("写 Compose 测试", saved?.title)
+            assertEquals(Priority.NORMAL, saved?.priority)
+        }
+    }
+
+    @Test
+    fun categoryStudio_editsCategoryAndExplainsDeletionWithoutDeletingOnCancel() {
+        val category = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈")
+        val task = TaskItem(
+            id = "task-1", title = "准备报告", categoryId = category.id,
+            createdAt = 1L, updatedAt = 1L,
+        )
+        var saved: Category? = null
+        var deletedId: String? = null
+        compose.setContent {
+            DriftTheme {
+                CategoryStudio(
+                    categories = listOf(category),
+                    tasks = listOf(task),
+                    busy = false,
+                    onSelect = { _, _ -> },
+                    onSave = { value, _ -> saved = value },
+                    onDelete = { id, _ -> deletedId = id },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("编辑工作分类").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithContentDescription("领域名称，例如：健身")
+            .apply {
+                performScrollTo()
+                performTextClearance()
+                performTextInput("项目")
+            }
+        compose.onNodeWithText("保存领域").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.runOnIdle {
+            assertEquals(category.id, saved?.id)
+            assertEquals("项目", saved?.name)
+        }
+
+        // Restore the edit form to the original category so its deletion count is explicit.
+        compose.onNodeWithContentDescription("编辑工作分类").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("删除这个领域").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText(
+            "这个领域中的 1 个任务将移入「未分类」。任务内容不会被删除。",
+        ).assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle { assertNull(deletedId) }
+
+        compose.onNodeWithText("删除这个领域").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("仅删除领域").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.runOnIdle { assertEquals(category.id, deletedId) }
+    }
+
+    @Test
+    fun timeOrbit_selectsDateAndTimeAndReturnsLocalInstant() {
+        val zone = ZoneId.systemDefault()
+        val startingDate = LocalDate.of(2025, 3, 15)
+        val initial = startingDate.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
+        var chosen: Long? = null
+        compose.setContent {
+            DriftTheme {
+                TimeOrbit(current = initial, onChoose = { chosen = it }, onDismiss = {})
+            }
+        }
+
+        compose.onNodeWithContentDescription("下个月").performClick()
+        compose.onNodeWithText("2025 / 04").apply {
+            performScrollTo()
+            assertIsDisplayed()
+        }
+        compose.onNodeWithContentDescription("2025年4月17日").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithContentDescription("时间 HH:mm，例如 18:30")
+            .apply {
+                performScrollTo()
+                performTextClearance()
+                performTextInput("09:45")
+            }
+        compose.onNodeWithText("确定时间落点 ↗").apply {
+            performScrollTo()
+            performClick()
+        }
+
+        val expected = LocalDate.of(2025, 4, 17).atTime(LocalTime.of(9, 45))
+            .atZone(zone).toInstant().toEpochMilli()
+        compose.runOnIdle { assertEquals(expected, chosen) }
+    }
+
+    @Test
+    fun taskEditor_editingUnscheduledTaskDoesNotInheritCreateDefaults() {
+        val initial = TaskItem(id = "existing", title = "待安排", createdAt = 1L, updatedAt = 1L)
+        val category = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈")
+        var saved: TaskItem? = null
+        compose.setContent {
+            DriftTheme {
+                TaskEditor(
+                    initial = initial,
+                    initialDue = 123_000L,
+                    initialCategory = category.id,
+                    categories = listOf(category),
+                    busy = false,
+                    onSave = { saved = it },
+                    onComplete = {},
+                    onDelete = {},
+                    onManageCategories = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("保存这条轨迹 ↗").apply {
+            performScrollTo()
+            performClick()
+        }
+
+        compose.runOnIdle {
+            assertEquals(initial.id, saved?.id)
+            assertEquals(initial.createdAt, saved?.createdAt)
+            assertNull(saved?.dueAt)
+            assertNull(saved?.categoryId)
+        }
+    }
+
+    @Test
+    fun taskEditor_completingTaskSendsEditedTitleAndNotesWithoutAnExtraSave() {
+        val initial = TaskItem(
+            id = "complete-draft",
+            title = "原来的标题",
+            notes = "原来的备注",
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+        var saved: TaskItem? = null
+        var completed: TaskItem? = null
+        compose.setContent {
+            DriftTheme {
+                TaskEditor(
+                    initial = initial,
+                    initialDue = null,
+                    initialCategory = null,
+                    categories = emptyList(),
+                    busy = false,
+                    onSave = { saved = it },
+                    onComplete = { completed = it },
+                    onDelete = {},
+                    onManageCategories = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("这一刻，想做什么？").apply {
+            performScrollTo()
+            performTextClearance()
+            performTextInput("  修改后的标题  ")
+        }
+        compose.onNodeWithContentDescription("为这件事留下一点线索…").apply {
+            performScrollTo()
+            performTextClearance()
+            performTextInput("完成前修改的备注")
+        }
+        compose.onNodeWithContentDescription("✓ 已完成").apply {
+            performScrollTo()
+            performClick()
+        }
+
+        compose.runOnIdle {
+            assertNull("无需先点击保存按钮", saved)
+            assertEquals(initial.id, completed?.id)
+            assertEquals(initial.createdAt, completed?.createdAt)
+            assertEquals("修改后的标题", completed?.title)
+            assertEquals("完成前修改的备注", completed?.notes)
+        }
+    }
+
+    @Test
+    fun taskEditor_restoresUnsavedTitleAcrossSavedStateRecreation() {
+        val restoration = StateRestorationTester(compose)
+        var saved: TaskItem? = null
+        restoration.setContent {
+            DriftTheme {
+                TaskEditor(
+                    initial = null,
+                    initialDue = null,
+                    initialCategory = null,
+                    categories = emptyList(),
+                    busy = false,
+                    onSave = { saved = it },
+                    onComplete = {},
+                    onDelete = {},
+                    onManageCategories = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("这一刻，想做什么？").performTextInput("尚未保存的草稿")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithContentDescription("这一刻，想做什么？").assertTextEquals("尚未保存的草稿")
+        compose.onNodeWithText("放入任务场 ↗").apply {
+            performScrollTo()
+            performClick()
+        }
+
+        compose.runOnIdle { assertEquals("尚未保存的草稿", saved?.title) }
+    }
+}

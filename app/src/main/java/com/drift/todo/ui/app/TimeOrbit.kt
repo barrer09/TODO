@@ -1,0 +1,120 @@
+package com.drift.todo.ui.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+@Composable
+internal fun TimeOrbit(current: Long?, onChoose: (Long?) -> Unit, onDismiss: () -> Unit) {
+    val zone = ZoneId.systemDefault()
+    val initial = current?.let { Instant.ofEpochMilli(it).atZone(zone) }
+    var selected by rememberSaveable { mutableStateOf((initial?.toLocalDate() ?: LocalDate.now()).toString()) }
+    var monthString by rememberSaveable { mutableStateOf(YearMonth.from(LocalDate.parse(selected)).toString()) }
+    var time by rememberSaveable { mutableStateOf(initial?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "18:00") }
+    var error by rememberSaveable { mutableStateOf(false) }
+    val month = YearMonth.parse(monthString)
+    Chamber("TIME ORBIT / 选择时间落点", onDismiss) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            OrbitAction("←", { monthString = month.minusMonths(1).toString() }, description = "上个月")
+            DriftText("${month.year} / ${month.monthValue.toString().padStart(2, '0')}", size = 24, mono = true)
+            OrbitAction("→", { monthString = month.plusMonths(1).toString() }, description = "下个月")
+        }
+        Row(Modifier.fillMaxWidth()) {
+            listOf("一", "二", "三", "四", "五", "六", "日").forEach { DriftText(it, Modifier.weight(1f).padding(5.dp), size = 12, color = Fog) }
+        }
+        val offset = month.atDay(1).dayOfWeek.value - 1
+        val cellCount = ((offset + month.lengthOfMonth() + 6) / 7) * 7
+        (0 until cellCount).chunked(7).forEach { cells ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                cells.forEach { index ->
+                    val day = index - offset + 1
+                    if (day in 1..month.lengthOfMonth()) {
+                        val date = month.atDay(day)
+                        DayCell(
+                            day = day.toString(),
+                            isSelected = selected == date.toString(),
+                            description = "${date.year}年${date.monthValue}月${date.dayOfMonth}日",
+                            modifier = Modifier.weight(1f),
+                            onClick = { selected = date.toString() },
+                        )
+                    } else Box(Modifier.weight(1f).height(44.dp))
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OrbitAction("今天", { selected = LocalDate.now().toString(); monthString = YearMonth.now().toString() }, Modifier.weight(1f))
+            OrbitAction("明天", { val day = LocalDate.now().plusDays(1); selected = day.toString(); monthString = YearMonth.from(day).toString() }, Modifier.weight(1f))
+        }
+        DriftText("${selected} · 本机时区 ${zone.id}", size = 12, color = Fog)
+        SignalInput(time, { time = it.take(5); error = false }, "时间 HH:mm，例如 18:30")
+        if (error) DriftText("请输入有效时间，例如 09:30 或 18:00。", color = Coral, size = 13)
+        OrbitAction("确定时间落点 ↗", {
+            val parsed = if (Regex("\\d{2}:\\d{2}").matches(time)) runCatching { LocalTime.parse(time) }.getOrNull() else null
+            if (parsed == null) error = true else onChoose(LocalDate.parse(selected).atTime(parsed).atZone(zone).toInstant().toEpochMilli())
+        }, Modifier.fillMaxWidth(), selected = true)
+        OrbitAction("不安排日期", { onChoose(null) }, Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun DayCell(
+    day: String,
+    isSelected: Boolean,
+    description: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) Lime else Color.Transparent)
+            .border(1.dp, if (isSelected) Lime else Stroke, RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = description
+                selected = isSelected
+            }
+            .padding(horizontal = 2.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        DriftText(
+            day,
+            size = 14,
+            color = if (isSelected) Night else Ink,
+            weight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}

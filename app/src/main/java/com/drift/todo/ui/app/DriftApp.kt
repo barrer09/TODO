@@ -1,0 +1,360 @@
+package com.drift.todo.ui.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.drift.todo.domain.LocationRules
+import com.drift.todo.domain.TaskStatus
+import com.drift.todo.presentation.DriftViewModel
+import com.drift.todo.ui.field.DriftNebulaField
+import com.drift.todo.ui.field.UncategorizedOrbKey
+
+@Composable
+fun DriftApp(viewModel: DriftViewModel) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var newDue by rememberSaveable { mutableStateOf<Long?>(null) }
+    var newCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeOrbKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCategories by rememberSaveable { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var showStructure by rememberSaveable { mutableStateOf(false) }
+    var showHelp by rememberSaveable { mutableStateOf(false) }
+
+    val activeCategory = state.categories.firstOrNull { it.id == activeOrbKey }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.startLocationUpdates()
+                Lifecycle.Event.ON_STOP -> viewModel.stopLocationUpdates()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopLocationUpdates()
+        }
+    }
+
+    LaunchedEffect(state.loading, state.launchCategoryId) {
+        val targetId = state.launchCategoryId
+        if (!state.loading && targetId != null) {
+            if (activeOrbKey == null && !creating && selectedId == null && !showCategories && !showStructure && !showHelp) {
+                activeOrbKey = targetId
+            }
+            viewModel.markLaunchNavigationHandled()
+        }
+    }
+
+    LaunchedEffect(activeOrbKey, activeCategory, state.loading) {
+        if (activeOrbKey != null && activeOrbKey != UncategorizedOrbKey && activeCategory == null && !state.loading) {
+            activeOrbKey = null
+        }
+    }
+
+    BackHandler(enabled = activeOrbKey != null) {
+        activeOrbKey = null
+    }
+    BackHandler(enabled = activeOrbKey == null && (showSearch || state.query.text.isNotEmpty())) {
+        viewModel.search("")
+        showSearch = false
+    }
+    val selected = state.allTasks.firstOrNull { it.id == selectedId }
+    val closeEditor = { viewModel.clearError(); creating = false; selectedId = null; newDue = null; newCategory = null }
+
+    val levelCount = when {
+        activeOrbKey == UncategorizedOrbKey -> state.tasks.count { it.categoryId == null }
+        activeOrbKey != null -> state.tasks.count { it.categoryId == activeOrbKey }
+        else -> state.tasks.size
+    }
+
+    Column(Modifier.fillMaxSize().background(Color(0xFF050914)).systemBarsPadding()) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (activeOrbKey != null) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xFF10192D))
+                                .border(1.dp, Color(0xFF34497A), RoundedCornerShape(999.dp))
+                                .clickable(role = Role.Button) { activeOrbKey = null }
+                                .semantics { contentDescription = "返回分类星环" }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DriftText("‹ 分类", size = 12, color = Lime, weight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    DriftText(
+                        text = when {
+                            activeOrbKey == UncategorizedOrbKey -> "◇ 随手记"
+                            activeCategory != null -> "${activeCategory.symbol} ${activeCategory.name}"
+                            else -> "D R I F T"
+                        },
+                        size = if (activeOrbKey == null) 24 else 18,
+                        weight = if (activeOrbKey == null) FontWeight.Light else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    DriftText("$levelCount 件事", size = 12, color = Lime, weight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
+                    HeaderIconButton("⌕", selected = showSearch, description = "搜索任务") { showSearch = !showSearch }
+                    HeaderIconButton("≡", selected = false, description = "打开可线性浏览的任务视图") { showStructure = true }
+                    HeaderIconButton("?", selected = false, description = "使用指引") { showHelp = true }
+                }
+            }
+            DriftText(
+                text = when {
+                    state.query.text.isNotBlank() && activeOrbKey == null -> "全局搜索「${state.query.text}」"
+                    activeOrbKey != null -> "点圆环直接完成 · 拖入中心圈设为优先"
+                    state.nearestMatch != null -> "📍 附近：${state.nearestMatch!!.category.name}（${LocationRules.formatDistance(state.nearestMatch!!.distanceMeters)}）· 点击气泡进入"
+                    state.currentLocation?.placeName != null -> "📍 当前：${state.currentLocation!!.placeName} · 点开分类气泡查看待办"
+                    else -> "点开一个飘浮的分类气泡，查看里面的待办"
+                },
+                size = 12,
+                color = Fog,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (showSearch || state.query.text.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SignalInput(state.query.text, viewModel::search, "搜索标题或备注", Modifier.weight(1f))
+                    OrbitAction("×", { viewModel.search(""); showSearch = false }, description = "清空并关闭搜索")
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF0C1429))
+                        .border(1.dp, Color(0xFF2C3F6B), RoundedCornerShape(999.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    listOf(
+                        TaskStatus.OPEN to "待办",
+                        TaskStatus.DONE to "已完成",
+                        TaskStatus.ALL to "全部",
+                    ).forEach { (status, label) ->
+                        val active = state.query.status == status
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (active) Lime else Color.Transparent)
+                                .clickable(role = Role.Button) { viewModel.status(status) }
+                                .semantics {
+                                    contentDescription = if (active) "切换任务状态：当前$label" else "切换到$label"
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DriftText(label, size = 12, color = if (active) Color(0xFF050914) else Fog, weight = if (active) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+                DriftText(
+                    text = when {
+                        state.query.text.isNotBlank() && activeOrbKey == null -> "全局搜索"
+                        activeOrbKey != null -> "分类内事项"
+                        else -> "分类星环"
+                    },
+                    size = 12,
+                    color = Fog,
+                )
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (state.loading) {
+                DriftText("正在唤醒星场…", Modifier.align(Alignment.Center), color = Lime)
+            } else {
+                DriftNebulaField(
+                    tasks = state.tasks,
+                    categories = state.categories,
+                    selectedCategoryKey = activeOrbKey,
+                    searchQuery = state.query.text,
+                    onSelectCategory = {
+                        viewModel.markLaunchNavigationHandled()
+                        activeOrbKey = it
+                    },
+                    onTaskClick = { selectedId = it },
+                    onToggleComplete = { id, completed -> viewModel.complete(id, completed) },
+                    onSetPriority = viewModel::setPriority,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.message?.let { message ->
+                Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DriftText(message, Modifier.weight(1f), size = 13, color = if (state.error) Coral else Ink)
+                    if (state.canUndo) OrbitAction("撤销", viewModel::undoDelete, enabled = !state.busy)
+                    OrbitAction("×", viewModel::dismissMessage, description = "关闭消息")
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                DriftText(
+                    text = if (activeOrbKey == null) "气泡会轻轻飘动 · 点击进入" else "${state.allTasks.count { it.isCompleted }} 件已完成",
+                    size = 12,
+                    color = Fog,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (activeOrbKey == null) {
+                        OrbitAction("＋ 分类", { showCategories = true }, enabled = !state.loading && !state.busy, description = "管理分类")
+                    }
+                    OrbitAction(
+                        label = "＋ 记一件事",
+                        onClick = {
+                            newDue = null
+                            newCategory = activeCategory?.id
+                            creating = true
+                        },
+                        selected = true,
+                        enabled = !state.loading && !state.busy,
+                        description = "新建任务",
+                    )
+                }
+            }
+        }
+    }
+
+    if (creating || selected != null) {
+        TaskEditor(
+            initial = selected,
+            initialDue = newDue,
+            initialCategory = newCategory,
+            categories = state.categories,
+            busy = state.busy,
+            message = if (showCategories) null else state.message,
+            isError = if (showCategories) false else state.error,
+            onSave = { viewModel.saveTask(it, closeEditor) },
+            onComplete = { task -> viewModel.saveTask(task.copy(completedAt = if (task.isCompleted) null else System.currentTimeMillis()), closeEditor) },
+            onDelete = { task -> viewModel.deleteTask(task, closeEditor) },
+            onManageCategories = { showCategories = true },
+            onDismiss = closeEditor,
+        )
+    }
+    if (showCategories) {
+        CategoryStudio(
+            categories = state.categories,
+            tasks = state.allTasks,
+            busy = state.busy,
+            message = state.message,
+            isError = state.error,
+            selectionEnabled = !creating && selected == null,
+            currentLocation = state.currentLocation,
+            locating = state.locating,
+            onRequestLocation = viewModel::fetchCurrentLocation,
+            onSelect = { id, unclassified ->
+                viewModel.markLaunchNavigationHandled()
+                activeOrbKey = if (unclassified) UncategorizedOrbKey else id
+                showCategories = false
+            },
+            onSave = viewModel::saveCategory,
+            onDelete = viewModel::deleteCategory,
+            onDismiss = { viewModel.clearError(); showCategories = false },
+        )
+    }
+    if (showStructure) {
+        Chamber("STRUCTURE / 列表视图", { showStructure = false }, scrollable = false) {
+            DriftText("与主界面使用相同的状态和搜索条件。", size = 13, color = Fog)
+            if (state.tasks.isEmpty()) DriftText("暂无匹配任务。", color = Fog)
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                items(state.tasks, key = { it.id }) { task ->
+                    val category = state.categories.firstOrNull { it.id == task.categoryId }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OrbitAction(task.title, { showStructure = false; selectedId = task.id }, Modifier.fillMaxWidth(), description = "${task.title}，${category?.name ?: "随手记"}，${if (task.isCompleted) "已完成" else "未完成"}，打开详情")
+                        DriftText("${category?.name ?: "随手记"} · ${formatDue(task.dueAt)}", size = 12, color = Fog)
+                        OrbitAction(if (task.isCompleted) "重新开启" else "标记已完成", { viewModel.complete(task.id, !task.isCompleted) }, enabled = !state.busy)
+                    }
+                }
+            }
+        }
+    }
+    if (showHelp) {
+        Chamber("FLIGHT MANUAL / 使用指引", { showHelp = false }) {
+            DriftText("把事放轻一点。", size = 28, weight = FontWeight.Light)
+            DriftText("○ 首页是飘浮的分类气泡：点开一个分类，就能看到里面的待办。\n\n◈ 点击任务左侧的发光圆环即可直接完成；点击任务名称可编辑备注、分类或可选时间。\n\n✦ 把任务拖进中心「优先焦点」圈可设为高优先，拖出则恢复普通。\n\n⌕ 顶部搜索可直接跨全部分类查找事项；「≡」可随时切换列表视图。\n\n△ 分类可自由新增、改名、换色和删除，删除分类不会删除任务。", color = Fog)
+            DriftText("仅存于本机 · 无账号 · 联网仅用于系统地名解析", size = 12, mono = true, color = Lime)
+        }
+    }
+}
+
+@Composable
+private fun HeaderIconButton(
+    glyph: String,
+    selected: Boolean,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(if (selected) Lime else Color(0xFF10192D))
+                .border(1.dp, if (selected) Lime else Color(0xFF34497A), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            DriftText(glyph, size = 15, color = if (selected) Color(0xFF050914) else Ink, weight = FontWeight.Medium)
+        }
+    }
+}
