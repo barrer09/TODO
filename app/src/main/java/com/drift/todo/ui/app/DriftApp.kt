@@ -59,6 +59,8 @@ fun DriftApp(viewModel: DriftViewModel) {
     var showHelp by rememberSaveable { mutableStateOf(false) }
 
     val activeCategory = state.categories.firstOrNull { it.id == activeOrbKey }
+    val selected = state.allTasks.firstOrNull { it.id == selectedId }
+    val modalOpen = creating || selected != null || showCategories || showStructure || showHelp
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -78,7 +80,7 @@ fun DriftApp(viewModel: DriftViewModel) {
     LaunchedEffect(state.loading, state.launchCategoryId) {
         val targetId = state.launchCategoryId
         if (!state.loading && targetId != null) {
-            if (activeOrbKey == null && !creating && selectedId == null && !showCategories && !showStructure && !showHelp) {
+            if (activeOrbKey == null && !modalOpen && !showSearch && state.query.text.isEmpty()) {
                 activeOrbKey = targetId
             }
             viewModel.markLaunchNavigationHandled()
@@ -98,7 +100,6 @@ fun DriftApp(viewModel: DriftViewModel) {
         viewModel.search("")
         showSearch = false
     }
-    val selected = state.allTasks.firstOrNull { it.id == selectedId }
     val closeEditor = { viewModel.clearError(); creating = false; selectedId = null; newDue = null; newCategory = null }
 
     val levelCount = when {
@@ -144,9 +145,18 @@ fun DriftApp(viewModel: DriftViewModel) {
                     DriftText("$levelCount 件事", size = 12, color = Lime, weight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
-                    HeaderIconButton("⌕", selected = showSearch, description = "搜索任务") { showSearch = !showSearch }
-                    HeaderIconButton("≡", selected = false, description = "打开可线性浏览的任务视图") { showStructure = true }
-                    HeaderIconButton("?", selected = false, description = "使用指引") { showHelp = true }
+                    HeaderIconButton("⌕", selected = showSearch, description = "搜索任务") {
+                        viewModel.markLaunchNavigationHandled()
+                        showSearch = !showSearch
+                    }
+                    HeaderIconButton("≡", selected = false, description = "打开可线性浏览的任务视图") {
+                        viewModel.markLaunchNavigationHandled()
+                        showStructure = true
+                    }
+                    HeaderIconButton("?", selected = false, description = "使用指引") {
+                        viewModel.markLaunchNavigationHandled()
+                        showHelp = true
+                    }
                 }
             }
             DriftText(
@@ -230,6 +240,7 @@ fun DriftApp(viewModel: DriftViewModel) {
                     onToggleComplete = { id, completed -> viewModel.complete(id, completed) },
                     onSetPriority = viewModel::setPriority,
                     modifier = Modifier.fillMaxSize(),
+                    animateMotion = !modalOpen,
                 )
             }
         }
@@ -251,11 +262,15 @@ fun DriftApp(viewModel: DriftViewModel) {
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (activeOrbKey == null) {
-                        OrbitAction("＋ 分类", { showCategories = true }, enabled = !state.loading && !state.busy, description = "管理分类")
+                        OrbitAction("＋ 分类", {
+                            viewModel.markLaunchNavigationHandled()
+                            showCategories = true
+                        }, enabled = !state.loading && !state.busy, description = "管理分类")
                     }
                     OrbitAction(
                         label = "＋ 记一件事",
                         onClick = {
+                            viewModel.markLaunchNavigationHandled()
                             newDue = null
                             newCategory = activeCategory?.id
                             creating = true

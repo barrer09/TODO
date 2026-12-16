@@ -158,4 +158,132 @@ class DriftNebulaFieldTest {
             compose.onNodeWithContentDescription("${cat.name}分类，0 件事，点击进入").assertIsDisplayed()
         }
     }
+
+    @Test
+    fun dragLowPriorityTaskOutsideFocusRing_preservesLowPriority() {
+        val work = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈", sortOrder = 0)
+        val lowTask = TaskItem(
+            id = "t-low",
+            title = "低优先事项",
+            categoryId = work.id,
+            priority = Priority.LOW,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+        val priorityUpdates = mutableListOf<Priority>()
+
+        compose.setContent {
+            DriftTheme {
+                DriftNebulaField(
+                    tasks = listOf(lowTask),
+                    categories = listOf(work),
+                    selectedCategoryKey = work.id,
+                    searchQuery = "",
+                    onSelectCategory = {},
+                    onTaskClick = {},
+                    onToggleComplete = { _, _ -> },
+                    onSetPriority = { _, priority -> priorityUpdates += priority },
+                )
+            }
+        }
+
+        compose.onNodeWithText("低优先事项").performTouchInput {
+            down(center)
+            moveBy(Offset(20f, 20f))
+            up()
+        }
+
+        compose.runOnIdle { assertEquals(emptyList<Priority>(), priorityUpdates) }
+    }
+
+    @Test
+    fun dragHighPriorityTaskOutsideFocusRing_resetsToNormal() {
+        val work = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈", sortOrder = 0)
+        val highTask = TaskItem(
+            id = "t-high",
+            title = "高优先事项",
+            categoryId = work.id,
+            priority = Priority.HIGH,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+        var updatedPriority: Priority? = null
+
+        compose.setContent {
+            DriftTheme {
+                DriftNebulaField(
+                    tasks = listOf(highTask),
+                    categories = listOf(work),
+                    selectedCategoryKey = work.id,
+                    searchQuery = "",
+                    onSelectCategory = {},
+                    onTaskClick = {},
+                    onToggleComplete = { _, _ -> },
+                    onSetPriority = { _, priority -> updatedPriority = priority },
+                )
+            }
+        }
+
+        val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val bubbleNode = compose.onNodeWithText("高优先事项")
+        val bubbleBounds = bubbleNode.fetchSemanticsNode().boundsInRoot
+        val delta = Offset(
+            x = (rootBounds.right - 20f) - bubbleBounds.center.x,
+            y = rootBounds.center.y - bubbleBounds.center.y,
+        )
+
+        bubbleNode.performTouchInput {
+            down(center)
+            moveBy(delta)
+            up()
+        }
+
+        compose.runOnIdle { assertEquals(Priority.NORMAL, updatedPriority) }
+    }
+
+    @Test
+    fun dragCompletedTaskIntoFocusRing_doesNotPromotePriority() {
+        val work = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈", sortOrder = 0)
+        val doneTask = TaskItem(
+            id = "t-done",
+            title = "已完成事项",
+            categoryId = work.id,
+            priority = Priority.NORMAL,
+            createdAt = 1L,
+            updatedAt = 1L,
+            completedAt = 2L,
+        )
+        val priorityUpdates = mutableListOf<Priority>()
+
+        compose.setContent {
+            DriftTheme {
+                DriftNebulaField(
+                    tasks = listOf(doneTask),
+                    categories = listOf(work),
+                    selectedCategoryKey = work.id,
+                    searchQuery = "",
+                    onSelectCategory = {},
+                    onTaskClick = {},
+                    onToggleComplete = { _, _ -> },
+                    onSetPriority = { _, priority -> priorityUpdates += priority },
+                )
+            }
+        }
+
+        val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val bubbleNode = compose.onNodeWithText("已完成事项")
+        val bubbleBounds = bubbleNode.fetchSemanticsNode().boundsInRoot
+        val delta = Offset(
+            x = rootBounds.center.x - bubbleBounds.center.x,
+            y = rootBounds.center.y - bubbleBounds.center.y,
+        )
+
+        bubbleNode.performTouchInput {
+            down(center)
+            moveBy(delta)
+            up()
+        }
+
+        compose.runOnIdle { assertEquals(emptyList<Priority>(), priorityUpdates) }
+    }
 }

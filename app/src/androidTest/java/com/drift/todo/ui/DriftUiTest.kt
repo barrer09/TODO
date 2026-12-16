@@ -22,6 +22,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -292,5 +293,146 @@ class DriftUiTest {
         }
 
         compose.runOnIdle { assertEquals("尚未保存的草稿", saved?.title) }
+    }
+
+    @Test
+    fun categoryStudio_collapsedInvalidManualCoordinates_blocksSaveAndReopensInputs() {
+        val category = Category(
+            id = "work",
+            name = "公司",
+            color = 0xFF8587FFL,
+            symbol = "◈",
+            latitude = 31.2304,
+            longitude = 121.4737,
+            locationLabel = "张江",
+        )
+        var saved: Category? = null
+        compose.setContent {
+            DriftTheme {
+                CategoryStudio(
+                    categories = listOf(category),
+                    tasks = emptyList(),
+                    busy = false,
+                    onSelect = { _, _ -> },
+                    onSave = { value, _ -> saved = value },
+                    onDelete = { _, _ -> },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("编辑公司分类").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("手动坐标").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithContentDescription("纬度 -90~90").apply {
+            performScrollTo()
+            performTextClearance()
+            performTextInput("999")
+        }
+        compose.onNodeWithText("收起坐标").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("保存领域").apply {
+            performScrollTo()
+            performClick()
+        }
+
+        compose.runOnIdle { assertNull(saved) }
+        compose.onNodeWithText("请输入有效坐标（纬度 -90~90，经度 -180~180）").apply {
+            performScrollTo()
+            assertIsDisplayed()
+        }
+        compose.onNodeWithContentDescription("纬度 -90~90").apply {
+            performScrollTo()
+            assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun categoryStudio_clearingManualCoordinates_clearsSavedLocation() {
+        val category = Category(
+            id = "work",
+            name = "公司",
+            color = 0xFF8587FFL,
+            symbol = "◈",
+            latitude = 31.2304,
+            longitude = 121.4737,
+            locationLabel = "张江",
+        )
+        var saved: Category? = null
+        compose.setContent {
+            DriftTheme {
+                CategoryStudio(
+                    categories = listOf(category),
+                    tasks = emptyList(),
+                    busy = false,
+                    onSelect = { _, _ -> },
+                    onSave = { value, _ -> saved = value },
+                    onDelete = { _, _ -> },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("编辑公司分类").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("手动坐标").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithContentDescription("纬度 -90~90").apply {
+            performScrollTo()
+            performTextClearance()
+        }
+        compose.onNodeWithContentDescription("经度 -180~180").apply {
+            performScrollTo()
+            performTextClearance()
+        }
+        compose.onNodeWithText("保存领域").apply {
+            performScrollTo()
+            performClick()
+        }
+
+        compose.runOnIdle {
+            assertNotNull(saved)
+            assertNull(saved?.latitude)
+            assertNull(saved?.longitude)
+            assertNull(saved?.locationLabel)
+        }
+    }
+
+    @Test
+    fun timeOrbit_acceptsSingleDigitHourAndFullWidthColon() {
+        val zone = ZoneId.systemDefault()
+        val startingDate = LocalDate.of(2025, 3, 15)
+        val initial = startingDate.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
+        var chosen: Long? = null
+        compose.setContent {
+            DriftTheme {
+                TimeOrbit(current = initial, onChoose = { chosen = it }, onDismiss = {})
+            }
+        }
+
+        compose.onNodeWithContentDescription("时间 HH:mm，例如 18:30").apply {
+            performScrollTo()
+            performTextClearance()
+            performTextInput("9：05")
+        }
+        compose.onNodeWithText("确定时间落点 ↗").apply {
+            performScrollTo()
+            performClick()
+        }
+
+        val expected = LocalDate.of(2025, 3, 15).atTime(LocalTime.of(9, 5))
+            .atZone(zone).toInstant().toEpochMilli()
+        compose.runOnIdle { assertEquals(expected, chosen) }
     }
 }

@@ -116,6 +116,7 @@ fun DriftNebulaField(
     onToggleComplete: (String, Boolean) -> Unit,
     onSetPriority: (String, Priority) -> Unit,
     modifier: Modifier = Modifier,
+    animateMotion: Boolean = true,
 ) {
     val density = LocalDensity.current
     var fieldSize by remember { mutableStateOf(IntSize.Zero) }
@@ -123,8 +124,8 @@ fun DriftNebulaField(
     var draggingTaskId by remember { mutableStateOf<String?>(null) }
     val customAnchors = remember { mutableStateMapOf<String, Offset>() }
 
-    LaunchedEffect(DriftMotionConfig.enabled) {
-        if (!DriftMotionConfig.enabled) return@LaunchedEffect
+    LaunchedEffect(DriftMotionConfig.enabled, animateMotion) {
+        if (!DriftMotionConfig.enabled || !animateMotion) return@LaunchedEffect
         var startNanos = -1L
         while (true) {
             val frameNanos = awaitFrame()
@@ -233,10 +234,13 @@ fun DriftNebulaField(
                         onDragStart = { draggingTaskId = it },
                         onDragEnd = { id, pos ->
                             draggingTaskId = null
-                            if (selectedCategoryKey != null) {
+                            val dragged = visibleTasks.firstOrNull { it.id == id }
+                            if (selectedCategoryKey != null && dragged != null && !dragged.isCompleted) {
                                 val inFocus = hypot(pos.x - center.x, pos.y - center.y) <= focusRadiusPx
-                                val nextPriority = if (inFocus) Priority.HIGH else Priority.NORMAL
-                                onSetPriority(id, nextPriority)
+                                when {
+                                    inFocus -> onSetPriority(id, Priority.HIGH)
+                                    dragged.priority == Priority.HIGH -> onSetPriority(id, Priority.NORMAL)
+                                }
                             }
                         },
                         onDragCancel = { draggingTaskId = null },
@@ -484,22 +488,43 @@ private fun TaskBubbleLayer(
             focusRadiusPx,
         ) {
             if (isHigh && allowFocusDrag) {
-                val step = if (highTasks.size <= 1) 0f else (hiIdx - (highTasks.size - 1) / 2f)
-                val spacing = min(with(density) { 44.dp.toPx() }, (focusRadiusPx * 1.4f) / highTasks.size.coerceAtLeast(1))
-                Offset(
-                    center.x,
-                    (center.y + step * spacing).coerceIn(marginY, (h - marginY).coerceAtLeast(marginY)),
-                )
+                if (highTasks.size <= 3) {
+                    val step = if (highTasks.size <= 1) 0f else (hiIdx - (highTasks.size - 1) / 2f)
+                    val spacing = min(with(density) { 48.dp.toPx() }, (focusRadiusPx * 1.6f) / highTasks.size.coerceAtLeast(1))
+                    Offset(
+                        center.x,
+                        (center.y + step * spacing).coerceIn(marginY, (h - marginY).coerceAtLeast(marginY)),
+                    )
+                } else {
+                    val innerAngle = (2.0 * PI * hiIdx / highTasks.size) - PI / 2.0
+                    val r = focusRadiusPx * 0.62f
+                    Offset(
+                        (center.x + cos(innerAngle).toFloat() * r).coerceIn(marginX, (w - marginX).coerceAtLeast(marginX)),
+                        (center.y + sin(innerAngle).toFloat() * r).coerceIn(marginY, (h - marginY).coerceAtLeast(marginY)),
+                    )
+                }
             } else {
                 val count = otherTasks.size.coerceAtLeast(1)
-                // Split into 2 staggered rings when there are many outer tasks to avoid crowding.
-                val useTwoRings = count > 6
-                val ringIndex = if (useTwoRings) otherIdx % 2 else 0
-                val indexInRing = if (useTwoRings) otherIdx / 2 else otherIdx
-                val countInRing = if (useTwoRings) ((count + (if (ringIndex == 0) 1 else 0)) / 2).coerceAtLeast(1) else count
-                val angleOffset = if (ringIndex == 1) (PI / countInRing) else 0.0
+                // Split into 2 or 3 staggered rings when there are many outer tasks to avoid crowding.
+                val ringCount = when {
+                    count > 12 -> 3
+                    count > 6 -> 2
+                    else -> 1
+                }
+                val ringIndex = otherIdx % ringCount
+                val indexInRing = otherIdx / ringCount
+                val countInRing = ((count - ringIndex + ringCount - 1) / ringCount).coerceAtLeast(1)
+                val angleOffset = ringIndex * (PI / countInRing)
                 val angle = (2.0 * PI * indexInRing / countInRing) - PI / 2.0 + 0.35 + angleOffset
-                val scale = if (useTwoRings) (if (ringIndex == 0) 0.27f else 0.41f) else 0.35f
+                val scale = when (ringCount) {
+                    3 -> when (ringIndex) {
+                        0 -> 0.24f
+                        1 -> 0.35f
+                        else -> 0.45f
+                    }
+                    2 -> if (ringIndex == 0) 0.27f else 0.41f
+                    else -> 0.35f
+                }
                 val rx = (w * scale).coerceAtLeast(1f)
                 val ry = (h * scale).coerceAtLeast(1f)
                 Offset(
@@ -544,8 +569,8 @@ private fun TaskBubbleLayer(
                 }
                 .widthIn(min = 108.dp, max = 186.dp)
                 .then(
-                    if (allowFocusDrag) {
-                        Modifier.pointerInput(task.id) {
+                    if (allowFocusDrag && !task.isCompleted) {
+                        Modifier.pointerInput(task.id, allowFocusDrag, task.isCompleted) {
                             detectDragGestures(
                                 onDragStart = {
                                     customAnchors[task.id] = currentAnchor
@@ -597,13 +622,13 @@ private fun TaskBubbleLayer(
                             },
                         )
                     }
-                    .padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 2.dp, end = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Box(
                     Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },

@@ -4,13 +4,13 @@
 
 ## 设计
 
-主界面不是卡片清单：日期是横向坐标，分类是纵向领域，任务是轨迹上的信号。长按任务可以更换日期/分类，拖进明确完成区才完成。无日期任务有独立的「待安排」区域。
+主界面不是卡片清单，而是两层飘浮星环画布：第一层展示各分类气泡（工作/生活/学习/自定义及「随手记」），第二层围绕中心「✦ 优先焦点」环展示分类下的待办气泡。点击气泡左侧圆环即可完成，点击名称打开详情，拖入中心焦点圈可设为高优先（拖出高优先任务恢复普通，低优先任务保持不变）。另外提供可绑定的领域定位（2km 内启动应用自动进入最近领域）。
 
 - **专注舱**：创建/编辑标题、备注、日期时间、分类、三级优先级；保存成功才关闭。
-- **领域工作室**：默认工作/生活/学习，可新建、改名、换颜色与符号、删除。删除分类仅把任务移到未分类，不删除任务；删除的默认分类不会在重启后重生。
+- **领域工作室**：默认工作/生活/学习，可新建、改名、换颜色、符号与地理定位、删除。删除分类仅把任务移到未分类，不删除任务；删除的默认分类不会在重启后重生。
 - **清晰视图**：提供与空间视图相同的任务筛选和操作，避免关键功能依赖拖拽。
 - 搜索支持标题和备注；可切换未完成/已完成/全部，完成后可重新开启。删除任务先确认，返回主界面可撤销最近一次删除；撤销暂存只在当前进程内有效。
-- 深色主题、中文系统字体与单宽日期、真实 Compose 文本及语义标签，不使用默认 Material 卡片/列表/日期选择器/浮动按钮。没有无限动画或持续物理模拟。
+- 深色主题、中文系统字体与单宽日期、真实 Compose 文本及语义标签，不使用默认 Material 卡片/列表/日期选择器/浮动按钮。星环视图包含轻量飘浮动画（打开弹窗或测试开关关闭时暂停），无复杂物理模拟。
 
 ## 架构
 
@@ -21,7 +21,7 @@ DriftViewModel + SavedStateHandle
   ↓ suspend API              ↑ Flow
 DriftRepository
   ↓ Room transaction         ↑ Room observable queries
-DriftDatabase (tasks / categories / initialization_state)
+DriftDatabase v2 (tasks / categories / initialization_state)
 ```
 
 单模块按职责组织，避免为小型离线应用提前建立大量 Gradle 模块：
@@ -30,10 +30,11 @@ DriftDatabase (tasks / categories / initialization_state)
 app/src/main/java/com/drift/todo/
   domain/        不依赖 Android 的模型、筛选排序、业务验证
   data/          Room Entity/DAO/数据库/事务仓库
+  location/      原生 LocationManager 周期定位与 Geocoder 地名解析
   presentation/  ViewModel、单向状态与事件、筛选状态恢复
   di/            Hilt 单例依赖注入
   ui/app/        应用编排、专注舱、领域编辑、时间编辑
-  ui/field/      空间任务场、虚拟日期视口、惰性分类轨道、拖拽
+  ui/field/      两层星环画布（当前主界面）与早期时间原野画布（DriftTaskField）
   ui/theme/      统一色板与字体
 ```
 
@@ -41,7 +42,7 @@ app/src/main/java/com/drift/todo/
 
 ## 构建
 
-需要 **JDK 17、Android SDK Platform 35 / Build Tools 35.0.0**。第一次构建需要下载 Gradle 8.9 与依赖。用 Android Studio 打开项目，设置 Gradle JDK 17，并让 IDE 生成自己的 `local.properties`。
+需要 **JDK 17+（Java 17 bytecode target）、Android SDK Platform 36 / Build Tools**。第一次构建需要下载 Gradle 8.9 与依赖。用 Android Studio 打开项目，设置 Gradle JDK，并让 IDE 生成自己的 `local.properties`（Windows 可用 `.\build.cmd`，macOS/Linux 可直接运行 `bash ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`）。
 
 ```powershell
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
@@ -60,8 +61,8 @@ app/src/main/java/com/drift/todo/
 
 ## 测试与边界
 
-- JVM：标题/分类验证、搜索、组合筛选、优先级/日期/完成状态排序。
-- Android 仪器测试：Room 分类唯一性、分类删除保留任务、默认分类仅初始化一次、完成恢复及 Compose 关键交互。
+- JVM：标题/分类验证、搜索、组合筛选、优先级/日期/完成状态排序、定位距离/匹配规则及时间输入解析。
+- Android 仪器测试：Room 分类唯一性、v1→v2 数据库迁移、分类删除保留任务、默认分类仅初始化一次、完成/撤销恢复及 Compose 关键交互。
 - `assembleDebugAndroidTest` 只编译设备测试，不等于已执行；真正执行以 `connectedDebugAndroidTest` 报告为准。
 
-当前版本没有账号、后端、云同步、系统通知/闹钟提醒、循环任务、附件或导入导出。选定的时间是任务计划时间，**不会自动发送提醒**。界面保存为显式提交，未保存时退出会询问是否丢弃。大范围跨日期或不可见分类请在详情中修改，拖拽不自动跨屏滚动。无网络权限；卸载应用会丢失本机数据，请不要把此原型作为唯一的长期重要资料存储。
+当前版本没有账号、后端、云同步、系统通知/闹钟提醒、循环任务、附件或导入导出。选定的时间是任务计划时间，**不会自动发送提醒**。界面保存为显式提交，未保存时退出会询问是否丢弃。声明了定位与 `INTERNET` 权限（`INTERNET` 仅用于系统 `Geocoder` 解析地名，任务与分类均仅存于本机）；卸载应用会丢失本机数据，请不要把此原型作为唯一的长期重要资料存储。

@@ -2,6 +2,9 @@ package com.drift.todo.data
 
 import android.content.Context
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.drift.todo.domain.Category
@@ -126,6 +129,100 @@ class DriftRepositoryTest {
         assertNull(cleared.latitude)
         assertNull(cleared.longitude)
         assertNull(cleared.locationLabel)
+    }
+
+    @Test
+    fun setPriorityUpdatesAtomicallyAndIgnoresSameValue() = runTest {
+        val id = UUID.randomUUID().toString()
+        repository.saveTask(task(id = id, title = "Priority check", priority = Priority.NORMAL))
+
+        repository.setPriority(id = id, priority = Priority.HIGH, now = 5000L)
+        val promoted = repository.tasks.first().single()
+        assertEquals(Priority.HIGH, promoted.priority)
+        assertEquals(5000L, promoted.updatedAt)
+
+        repository.setPriority(id = id, priority = Priority.HIGH, now = 9999L)
+        val unchanged = repository.tasks.first().single()
+        assertEquals(Priority.HIGH, unchanged.priority)
+        assertEquals(5000L, unchanged.updatedAt)
+    }
+
+    @Test
+    fun restoreTaskClearsDeletedCategoryIdInsteadOfFailingForeignKey() = runTest {
+        repository.saveCategory(category(name = "Temp"))
+        val catId = repository.categories.first().single().id
+        val deletedTask = task(id = UUID.randomUUID().toString(), title = "Undo after cat delete", categoryId = catId)
+        repository.saveTask(deletedTask)
+        repository.deleteTask(deletedTask.id)
+        repository.deleteCategory(catId)
+
+        repository.restoreTask(deletedTask)
+        val restored = repository.tasks.first().single()
+        assertEquals(deletedTask.id, restored.id)
+        assertEquals("Undo after cat delete", restored.title)
+        assertNull(restored.categoryId)
+    }
+
+    @Test
+    fun migration1To2PreservesExistingDataAndAddsLocationColumns() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration-test-${UUID.randomUUID()}.db"
+        val helperConfig = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(1) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `categories` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                            "`normalizedName` TEXT NOT NULL, `color` INTEGER NOT NULL, `symbol` TEXT NOT NULL, " +
+                            "`sortOrder` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                    )
+                    db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_categories_normalizedName` ON `categories` (`normalizedName`)")
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `tasks` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`notes` TEXT NOT NULL, `categoryId` TEXT, `priority` TEXT NOT NULL, `dueAt` INTEGER, " +
+                            "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `completedAt` INTEGER, " +
+                            "PRIMARY KEY(`id`), FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_categoryId` ON `tasks` (`categoryId`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_completedAt` ON `tasks` (`completedAt`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_dueAt` ON `tasks` (`dueAt`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_createdAt` ON `tasks` (`createdAt`)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `initialization_state` (`id` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                    db.execSQL("INSERT INTO `categories` VALUES ('c1', '工作', '工作', 4286941183, '◈', 0)")
+                    db.execSQL("INSERT INTO `tasks` VALUES ('t1', '旧版任务', '备注', 'c1', 'NORMAL', NULL, 10, 10, NULL)")
+                    db.execSQL("INSERT INTO `initialization_state` VALUES (1)")
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+
+        FrameworkSQLiteOpenHelperFactory().create(helperConfig).use { helper ->
+            helper.writableDatabase.version
+        }
+
+        val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
+            .addMigrations(DriftDatabase.MIGRATION_1_2)
+            .build()
+        try {
+            val migratedRepo = DriftRepository(migratedDb)
+            val category = migratedRepo.categories.first().single()
+            assertEquals("c1", category.id)
+            assertNull(category.latitude)
+            assertNull(category.longitude)
+            assertNull(category.locationLabel)
+
+            val task = migratedRepo.tasks.first().single()
+            assertEquals("t1", task.id)
+            assertEquals("旧版任务", task.title)
+
+            migratedRepo.saveCategory(category.copy(latitude = 31.23, longitude = 121.47, locationLabel = "公司"))
+            val updatedCategory = migratedRepo.categories.first().single()
+            assertEquals("公司", updatedCategory.locationLabel)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
     }
 
     private fun category(name: String): Category = Category(

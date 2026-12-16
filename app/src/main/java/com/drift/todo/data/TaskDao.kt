@@ -40,4 +40,7 @@ internal interface TaskDao {
     )
     suspend fun setCompleted(id: String, completed: Boolean, now: Long): Int
 
+    @Query("UPDATE tasks SET priority = :priority, updatedAt = :now WHERE id = :id AND priority != :priority")
+    suspend fun setPriority(id: String, priority: com.drift.todo.domain.Priority, now: Long): Int
+
 }

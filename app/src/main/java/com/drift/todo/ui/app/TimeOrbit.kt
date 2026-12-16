@@ -33,15 +33,25 @@ import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
+
+private val OrbitTimeParser: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("H:mm").withResolverStyle(ResolverStyle.STRICT)
+
+internal fun parseOrbitTime(raw: String): LocalTime? {
+    val normalized = raw.trim().replace('：', ':')
+    if (!Regex("\\d{1,2}:\\d{2}").matches(normalized)) return null
+    return runCatching { LocalTime.parse(normalized, OrbitTimeParser) }.getOrNull()
+}
 
 @Composable
 internal fun TimeOrbit(current: Long?, onChoose: (Long?) -> Unit, onDismiss: () -> Unit) {
     val zone = ZoneId.systemDefault()
     val initial = current?.let { Instant.ofEpochMilli(it).atZone(zone) }
-    var selected by rememberSaveable { mutableStateOf((initial?.toLocalDate() ?: LocalDate.now()).toString()) }
-    var monthString by rememberSaveable { mutableStateOf(YearMonth.from(LocalDate.parse(selected)).toString()) }
-    var time by rememberSaveable { mutableStateOf(initial?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "18:00") }
-    var error by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable(current) { mutableStateOf((initial?.toLocalDate() ?: LocalDate.now()).toString()) }
+    var monthString by rememberSaveable(current) { mutableStateOf(YearMonth.from(LocalDate.parse(selected)).toString()) }
+    var time by rememberSaveable(current) { mutableStateOf(initial?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "18:00") }
+    var error by rememberSaveable(current) { mutableStateOf(false) }
     val month = YearMonth.parse(monthString)
     Chamber("TIME ORBIT / 选择时间落点", onDismiss) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -79,7 +89,7 @@ internal fun TimeOrbit(current: Long?, onChoose: (Long?) -> Unit, onDismiss: () 
         SignalInput(time, { time = it.take(5); error = false }, "时间 HH:mm，例如 18:30")
         if (error) DriftText("请输入有效时间，例如 09:30 或 18:00。", color = Coral, size = 13)
         OrbitAction("确定时间落点 ↗", {
-            val parsed = if (Regex("\\d{2}:\\d{2}").matches(time)) runCatching { LocalTime.parse(time) }.getOrNull() else null
+            val parsed = parseOrbitTime(time)
             if (parsed == null) error = true else onChoose(LocalDate.parse(selected).atTime(parsed).atZone(zone).toInstant().toEpochMilli())
         }, Modifier.fillMaxWidth(), selected = true)
         OrbitAction("不安排日期", { onChoose(null) }, Modifier.fillMaxWidth())

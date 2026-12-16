@@ -124,8 +124,15 @@ class DriftViewModel @Inject constructor(
         }
     }
 
-    fun search(text: String) { saved["search"] = text }
-    fun status(status: TaskStatus) { saved["status"] = status.name }
+    fun search(text: String) {
+        if (text.isNotEmpty()) markLaunchNavigationHandled()
+        saved["search"] = text
+    }
+
+    fun status(status: TaskStatus) {
+        if (saved.get<String>("status") != status.name) markLaunchNavigationHandled()
+        saved["status"] = status.name
+    }
     fun dismissMessage() { operation.update { it.copy(message = null, error = false, deleted = null) } }
     fun clearError() { operation.update { if (it.error) it.copy(message = null, error = false) else it } }
     fun markLaunchNavigationHandled() { saved["launch_category_handled"] = true }
@@ -133,6 +140,7 @@ class DriftViewModel @Inject constructor(
     fun stopLocationUpdates() = locationTracker.stopPeriodicUpdates()
 
     fun fetchCurrentLocation(onSuccess: (LocationSnapshot) -> Unit) {
+        markLaunchNavigationHandled()
         if (operation.value.locating) return
         operation.update { it.copy(locating = true, error = false, message = null) }
         viewModelScope.launch {
@@ -155,6 +163,7 @@ class DriftViewModel @Inject constructor(
     }
 
     fun saveTask(task: TaskItem, onSuccess: () -> Unit) {
+        markLaunchNavigationHandled()
         if (task.title.isBlank() || task.title.trim().length > 200) {
             operation.update { it.copy(message = "标题需为 1–200 个字符。", error = true) }
             return
@@ -167,9 +176,7 @@ class DriftViewModel @Inject constructor(
     }
 
     fun setPriority(id: String, priority: Priority) = performQuick {
-        val current = state.value.allTasks.firstOrNull { it.id == id } ?: return@performQuick
-        if (current.priority == priority) return@performQuick
-        repository.saveTask(current.copy(priority = priority, updatedAt = System.currentTimeMillis()))
+        repository.setPriority(id, priority, System.currentTimeMillis())
     }
 
     fun deleteTask(task: TaskItem, onSuccess: () -> Unit) = perform(onSuccess) {
@@ -179,14 +186,14 @@ class DriftViewModel @Inject constructor(
 
     fun undoDelete() {
         val deleted = operation.value.deleted ?: return
-        perform {
-            val category = deleted.categoryId.takeIf { id -> state.value.categories.any { it.id == id } }
-            repository.saveTask(deleted.copy(categoryId = category))
+        perform(clearDeleted = false) {
+            repository.restoreTask(deleted)
             operation.update { it.copy(deleted = null, message = "任务已找回") }
         }
     }
 
     fun saveCategory(category: Category, onSuccess: () -> Unit) {
+        markLaunchNavigationHandled()
         if (category.name.isBlank() || category.name.trim().length > 24) {
             operation.update { it.copy(message = "领域名称需为 1–24 个字符。", error = true) }
             return
@@ -194,14 +201,28 @@ class DriftViewModel @Inject constructor(
         perform(onSuccess) { repository.saveCategory(category) }
     }
 
-    fun deleteCategory(categoryId: String, onSuccess: () -> Unit) = perform(onSuccess) {
-        repository.deleteCategory(categoryId)
-        operation.update { it.copy(message = "领域已删除，任务已保留在未分类中") }
+    fun deleteCategory(categoryId: String, onSuccess: () -> Unit) {
+        markLaunchNavigationHandled()
+        perform(onSuccess) {
+            repository.deleteCategory(categoryId)
+            operation.update { it.copy(message = "领域已删除，任务已保留在未分类中") }
+        }
     }
 
-    private fun perform(onSuccess: () -> Unit = {}, action: suspend () -> Unit) {
+    private fun perform(
+        onSuccess: () -> Unit = {},
+        clearDeleted: Boolean = true,
+        action: suspend () -> Unit,
+    ) {
         if (operation.value.busy) return
-        operation.update { it.copy(busy = true, error = false, message = null, deleted = null) }
+        operation.update {
+            it.copy(
+                busy = true,
+                error = false,
+                message = null,
+                deleted = if (clearDeleted) null else it.deleted,
+            )
+        }
         viewModelScope.launch {
             try {
                 mutationMutex.withLock {

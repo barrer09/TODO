@@ -21,6 +21,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -89,20 +91,16 @@ class AndroidLocationTracker(
         }
 
         val providers = selectProviders(manager)
-        for (provider in providers) {
-            val fresh = withTimeoutOrNull(SINGLE_FIX_TIMEOUT_MS) {
-                requestSingleLocation(manager, provider)
-            }
-            if (fresh != null && LocationRules.isValidCoordinates(fresh.latitude, fresh.longitude)) {
-                val baseSnapshot = LocationSnapshot(
-                    latitude = fresh.latitude,
-                    longitude = fresh.longitude,
-                    updatedAt = fresh.time.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                )
-                val resolved = resolvePlaceName(baseSnapshot)
-                publishSnapshot(resolved)
-                return Result.success(resolved)
-            }
+        val fresh = acquireFreshLocation(manager, providers)
+        if (fresh != null && LocationRules.isValidCoordinates(fresh.latitude, fresh.longitude)) {
+            val baseSnapshot = LocationSnapshot(
+                latitude = fresh.latitude,
+                longitude = fresh.longitude,
+                updatedAt = System.currentTimeMillis(),
+            )
+            val resolved = resolvePlaceName(baseSnapshot)
+            publishSnapshot(resolved)
+            return Result.success(resolved)
         }
 
         val fallback = cached?.let { resolvePlaceName(withExistingPlaceNameIfClose(it)) } ?: _location.value
@@ -124,7 +122,7 @@ class AndroidLocationTracker(
         return when {
             persisted == null -> systemCached
             systemCached == null -> persisted
-            systemCached.updatedAt >= persisted.updatedAt -> systemCached
+            systemCached.updatedAt >= persisted.updatedAt -> withExistingPlaceNameIfClose(systemCached, persisted)
             else -> persisted
         }
     }
@@ -154,12 +152,15 @@ class AndroidLocationTracker(
             .apply()
     }
 
-    private fun withExistingPlaceNameIfClose(snapshot: LocationSnapshot): LocationSnapshot {
-        val existing = _location.value ?: return snapshot
-        val existingName = existing.placeName ?: return snapshot
+    private fun withExistingPlaceNameIfClose(
+        snapshot: LocationSnapshot,
+        existing: LocationSnapshot? = _location.value,
+    ): LocationSnapshot {
+        val baseline = existing ?: return snapshot
+        val existingName = baseline.placeName ?: return snapshot
         val movedMeters = LocationRules.distanceMeters(
-            existing.latitude,
-            existing.longitude,
+            baseline.latitude,
+            baseline.longitude,
             snapshot.latitude,
             snapshot.longitude,
         )
@@ -269,6 +270,51 @@ class AndroidLocationTracker(
         }
     }
 
+    private suspend fun acquireFreshLocation(manager: LocationManager, providers: List<String>): Location? {
+        if (providers.isEmpty()) return null
+        val remaining = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && providers.first() == LocationManager.FUSED_PROVIDER) {
+            val fusedFix = withTimeoutOrNull(FUSED_FIX_TIMEOUT_MS) {
+                requestSingleLocation(manager, LocationManager.FUSED_PROVIDER)
+            }?.takeIf { LocationRules.isValidCoordinates(it.latitude, it.longitude) }
+            if (fusedFix != null) return fusedFix
+            providers.drop(1)
+        } else {
+            providers
+        }
+        return raceProviders(manager, remaining, FALLBACK_FIX_TIMEOUT_MS)
+    }
+
+    private suspend fun raceProviders(
+        manager: LocationManager,
+        providers: List<String>,
+        timeoutMs: Long,
+    ): Location? {
+        if (providers.isEmpty()) return null
+        if (providers.size == 1) {
+            return withTimeoutOrNull(timeoutMs) { requestSingleLocation(manager, providers.first()) }
+                ?.takeIf { LocationRules.isValidCoordinates(it.latitude, it.longitude) }
+        }
+        return coroutineScope {
+            val results = Channel<Location?>(providers.size)
+            val jobs = providers.map { provider ->
+                launch {
+                    val loc = withTimeoutOrNull(timeoutMs) {
+                        requestSingleLocation(manager, provider)
+                    }?.takeIf { LocationRules.isValidCoordinates(it.latitude, it.longitude) }
+                    results.trySend(loc)
+                }
+            }
+            repeat(providers.size) {
+                val candidate = results.receive()
+                if (candidate != null) {
+                    jobs.forEach { it.cancel() }
+                    return@coroutineScope candidate
+                }
+            }
+            null
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private suspend fun requestSingleLocation(manager: LocationManager, provider: String): Location? =
         suspendCancellableCoroutine { continuation ->
@@ -319,7 +365,8 @@ class AndroidLocationTracker(
     companion object {
         const val DEFAULT_POLL_INTERVAL_MS: Long = 5 * 60 * 1000L
         private const val MIN_REFRESH_AGE_MS: Long = 30 * 1000L
-        private const val SINGLE_FIX_TIMEOUT_MS: Long = 8_000L
+        private const val FUSED_FIX_TIMEOUT_MS: Long = 4_000L
+        private const val FALLBACK_FIX_TIMEOUT_MS: Long = 5_000L
         private const val GEOCODE_TIMEOUT_MS: Long = 4_000L
         private const val PLACE_REUSE_RADIUS_METERS: Double = 100.0
         private const val MAX_PLACE_NAME_LENGTH: Int = 48

@@ -37,6 +37,9 @@ internal interface CategoryDao {
     @Query("DELETE FROM categories WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    @Query("SELECT EXISTS(SELECT 1 FROM categories WHERE id = :id)")
+    suspend fun existsById(id: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSeedMarker(marker: SeedMarkerEntity): Long
 

@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.DuplicateCategoryNameException
 import com.drift.todo.domain.LocationRules
+import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TaskRules
 import java.util.UUID
@@ -56,6 +57,32 @@ class DriftRepository(private val db: DriftDatabase) {
 
     suspend fun setCompleted(id: String, completed: Boolean, now: Long) {
         db.taskDao().setCompleted(id, completed, now)
+    }
+
+    suspend fun setPriority(id: String, priority: Priority, now: Long) {
+        db.taskDao().setPriority(id, priority, now)
+    }
+
+    suspend fun restoreTask(task: TaskItem) {
+        val validated = task.copy(title = TaskRules.validateTitle(task.title))
+        db.withTransaction {
+            val validCategoryId = validated.categoryId?.takeIf { db.categoryDao().existsById(it) }
+            val entity = validated.copy(categoryId = validCategoryId).toEntity()
+            if (db.taskDao().update(
+                    id = entity.id,
+                    title = entity.title,
+                    notes = entity.notes,
+                    categoryId = entity.categoryId,
+                    priority = entity.priority,
+                    dueAt = entity.dueAt,
+                    createdAt = entity.createdAt,
+                    updatedAt = entity.updatedAt,
+                    completedAt = entity.completedAt,
+                ) == 0
+            ) {
+                db.taskDao().insert(entity)
+            }
+        }
     }
 
     suspend fun saveCategory(category: Category) {

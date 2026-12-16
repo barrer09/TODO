@@ -57,6 +57,26 @@ internal fun CategoryStudio(
 
     val editing = categories.firstOrNull { it.id == editingId }
     val deleted = categories.firstOrNull { it.id == confirmDeleteId }
+    val syncManualCoordinates: (String, String) -> Unit = { rawLat, rawLon ->
+        latInput = rawLat
+        lonInput = rawLon
+        if (rawLat.isBlank() && rawLon.isBlank()) {
+            latitude = null
+            longitude = null
+            locationHint = null
+        } else {
+            val parsedLat = rawLat.trim().toDoubleOrNull()
+            val parsedLon = rawLon.trim().toDoubleOrNull()
+            if (parsedLat != null && parsedLon != null && LocationRules.isValidCoordinates(parsedLat, parsedLon)) {
+                latitude = parsedLat
+                longitude = parsedLon
+                locationHint = null
+            } else {
+                latitude = null
+                longitude = null
+            }
+        }
+    }
     val reset = {
         editingId = null
         name = ""
@@ -134,6 +154,7 @@ internal fun CategoryStudio(
                             latitude = category.latitude
                             longitude = category.longitude
                             locationLabel = category.locationLabel.orEmpty()
+                            showManualCoords = false
                             latInput = category.latitude?.toString().orEmpty()
                             lonInput = category.longitude?.toString().orEmpty()
                             locationHint = null
@@ -238,39 +259,21 @@ internal fun CategoryStudio(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SignalInput(
                     value = latInput,
-                    onValueChange = { input ->
-                        latInput = input
-                        val parsedLat = input.trim().toDoubleOrNull()
-                        val parsedLon = lonInput.trim().toDoubleOrNull()
-                        if (parsedLat != null && parsedLon != null && LocationRules.isValidCoordinates(parsedLat, parsedLon)) {
-                            latitude = parsedLat
-                            longitude = parsedLon
-                            locationHint = null
-                        }
-                    },
+                    onValueChange = { input -> syncManualCoordinates(input, lonInput) },
                     hint = "纬度 -90~90",
                     modifier = Modifier.weight(1f),
                     enabled = !busy,
                 )
                 SignalInput(
                     value = lonInput,
-                    onValueChange = { input ->
-                        lonInput = input
-                        val parsedLat = latInput.trim().toDoubleOrNull()
-                        val parsedLon = input.trim().toDoubleOrNull()
-                        if (parsedLat != null && parsedLon != null && LocationRules.isValidCoordinates(parsedLat, parsedLon)) {
-                            latitude = parsedLat
-                            longitude = parsedLon
-                            locationHint = null
-                        }
-                    },
+                    onValueChange = { input -> syncManualCoordinates(latInput, input) },
                     hint = "经度 -180~180",
                     modifier = Modifier.weight(1f),
                     enabled = !busy,
                 )
             }
         }
-        if (latitude != null && longitude != null) {
+        if ((latitude != null && longitude != null) || latInput.isNotBlank() || lonInput.isNotBlank()) {
             SignalInput(
                 value = locationLabel,
                 onValueChange = { if (it.length <= 48) locationLabel = it },
@@ -284,10 +287,11 @@ internal fun CategoryStudio(
             {
                 var finalLat = latitude
                 var finalLon = longitude
-                if (showManualCoords && (latInput.isNotBlank() || lonInput.isNotBlank())) {
+                if (latInput.isNotBlank() || lonInput.isNotBlank()) {
                     val parsedLat = latInput.trim().toDoubleOrNull()
                     val parsedLon = lonInput.trim().toDoubleOrNull()
                     if (parsedLat == null || parsedLon == null || !LocationRules.isValidCoordinates(parsedLat, parsedLon)) {
+                        showManualCoords = true
                         locationHint = "请输入有效坐标（纬度 -90~90，经度 -180~180）"
                         return@OrbitAction
                     }
