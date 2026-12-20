@@ -60,13 +60,14 @@ fun DriftApp(viewModel: DriftViewModel) {
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showStructure by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
+    var showTrash by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val preferences = remember(context) { DriftPreferences(context) }
     var reduceMotion by rememberSaveable { mutableStateOf(preferences.reduceMotion) }
 
     val activeCategory = state.categories.firstOrNull { it.id == activeOrbKey }
     val selected = state.allTasks.firstOrNull { it.id == selectedId }
-    val modalOpen = creating || selected != null || showCategories || showStructure || showHelp
+    val modalOpen = creating || selected != null || showCategories || showStructure || showHelp || showTrash
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -260,12 +261,22 @@ fun DriftApp(viewModel: DriftViewModel) {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                DriftText(
-                    text = if (activeOrbKey == null) "气泡会轻轻飘动 · 点击进入" else "${state.allTasks.count { it.isCompleted }} 件已完成",
-                    size = 12,
-                    color = Fog,
-                    modifier = Modifier.weight(1f),
-                )
+                if (state.trash.isNotEmpty()) {
+                    OrbitAction(
+                        label = "回收站 ${state.trash.size}",
+                        onClick = { showTrash = true },
+                        enabled = !state.loading && !state.busy,
+                        description = "打开回收站，${state.trash.size} 件已删除任务",
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    DriftText(
+                        text = if (activeOrbKey == null) "气泡会轻轻飘动 · 点击进入" else "${state.allTasks.count { it.isCompleted }} 件已完成",
+                        size = 12,
+                        color = Fog,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (activeOrbKey == null) {
                         OrbitAction("＋ 分类", {
@@ -338,10 +349,19 @@ fun DriftApp(viewModel: DriftViewModel) {
             onDismiss = { showStructure = false },
         )
     }
+    if (showTrash) {
+        DriftTrashPage(
+            entries = state.trash,
+            categories = state.categories,
+            busy = state.busy,
+            onRestore = viewModel::restoreFromTrash,
+            onDismiss = { showTrash = false },
+        )
+    }
     if (showHelp) {
         Chamber("FLIGHT MANUAL / 使用指引", { showHelp = false }) {
             DriftText("把事放轻一点。", size = 28, weight = FontWeight.Light)
-            DriftText("○ 首页是飘浮的分类气泡：点开一个分类，就能看到里面的待办。\n\n◈ 点击任务左侧的发光圆环即可直接完成；点击任务名称可编辑备注、分类或可选时间。\n\n✦ 把任务拖进中心「优先焦点」圈可设为高优先，拖出则恢复普通。\n\n⌕ 顶部搜索可直接跨全部分类查找事项；「≡」可随时切换列表视图。\n\n△ 分类可自由新增、改名、换色和删除，删除分类不会删除任务。", color = Fog)
+            DriftText("○ 首页是飘浮的分类气泡：点开一个分类，就能看到里面的待办。\n\n◈ 点击任务左侧的发光圆环即可直接完成；点击任务名称可编辑备注、分类或可选时间。\n\n✦ 把任务拖进中心「优先焦点」圈可设为高优先，拖出则恢复普通。\n\n⌕ 顶部搜索可直接跨全部分类查找事项；「≡」可随时切换列表视图。\n\n△ 分类可自由新增、改名、换色和删除，删除分类不会删除任务。\n\n⟲ 删除的任务先进入回收站，保留 30 天，可随时找回。", color = Fog)
             Row(
                 Modifier
                     .fillMaxWidth()

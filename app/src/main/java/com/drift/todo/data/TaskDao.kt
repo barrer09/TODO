@@ -35,6 +35,9 @@ internal interface TaskDao {
         timeKind: com.drift.todo.domain.TimeKind,
     ): Int
 
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun findById(id: String): TaskEntity?
+
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun deleteById(id: String)
 

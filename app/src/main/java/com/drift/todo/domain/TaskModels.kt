@@ -40,6 +40,17 @@ data class TaskItem(
         get() = completedAt != null
 }
 
+/**
+ * A task that was deleted and is waiting in the trash for [deletedAt] to age out.
+ *
+ * The trash is a real table: the app reads this back from the database when restoring, so an
+ * undo still works after the process was restarted.
+ */
+data class TrashedTask(
+    val task: TaskItem,
+    val deletedAt: Long,
+)
+
 data class Category(
     val id: String,
     val name: String,

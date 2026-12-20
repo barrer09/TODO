@@ -8,9 +8,15 @@ import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TaskRules
 import com.drift.todo.domain.TimeRules
+import com.drift.todo.domain.TrashedTask
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+
+/** How long a deleted task stays recoverable. */
+const val TRASH_RETENTION_DAYS = 30
+
+const val TRASH_RETENTION_MILLIS = TRASH_RETENTION_DAYS * 24L * 60L * 60L * 1000L
 
 class DriftRepository(private val db: DriftDatabase) {
     val tasks: Flow<List<TaskItem>> = db.taskDao().observeAll().map { entities ->
@@ -21,9 +27,16 @@ class DriftRepository(private val db: DriftDatabase) {
         entities.map(CategoryEntity::toDomain)
     }
 
+    /** Tasks waiting in the trash, the most recently deleted first. */
+    val trash: Flow<List<TrashedTask>> = db.trashDao().observeAll().map { entities ->
+        entities.map(DeletedTaskEntity::toTrashedTask)
+    }
+
     /** Seeds on the first initialization only; deleting default categories is permanent. */
     suspend fun initialize() {
         db.withTransaction {
+            // Anything older than the retention window is let go on every app start.
+            db.trashDao().purgeOlderThan(System.currentTimeMillis() - TRASH_RETENTION_MILLIS)
             if (!db.categoryDao().hasSeedMarker()) {
                 DEFAULT_CATEGORIES.forEach { category -> db.categoryDao().insert(category) }
                 db.categoryDao().insertSeedMarker(SeedMarkerEntity())
@@ -55,9 +68,41 @@ class DriftRepository(private val db: DriftDatabase) {
         }
     }
 
-    suspend fun deleteTask(id: String) {
-        db.taskDao().deleteById(id)
+    /**
+     * Deleting is a move, not a drop: the task is copied into `deleted_tasks` in the same
+     * transaction that removes it from the field. [now] is the moment it leaves.
+     */
+    suspend fun deleteTask(id: String, now: Long = System.currentTimeMillis()) {
+        db.withTransaction {
+            val task = db.taskDao().findById(id) ?: return@withTransaction
+            db.trashDao().insert(task.toDeletedTask(now))
+            db.taskDao().deleteById(id)
+        }
     }
+
+    /**
+     * Reads the task back out of the trash table by id — never from a copy kept in memory.
+     * Returns false when nothing with this id is waiting there (already restored or purged).
+     *
+     * If the category has been deleted meanwhile the foreign key has already cleared the
+     * trashed copy's `categoryId`; a missing category is also checked here before restoring.
+     */
+    suspend fun restoreDeleted(id: String): Boolean = db.withTransaction {
+        val entry = db.trashDao().findById(id) ?: return@withTransaction false
+        val stored = entry.toDomain()
+        val restored = stored.copy(
+            categoryId = stored.categoryId?.takeIf { db.categoryDao().existsById(it) },
+        )
+        val entity = restored.toEntity()
+        val occupant = db.taskDao().findById(entity.id)
+        db.taskDao().insert(if (occupant == null) entity else entity.copy(id = UUID.randomUUID().toString()))
+        db.trashDao().deleteById(id)
+        true
+    }
+
+    /** Lets go of trash entries older than the retention window. Returns how many were removed. */
+    suspend fun purgeTrash(now: Long = System.currentTimeMillis()): Int =
+        db.trashDao().purgeOlderThan(now - TRASH_RETENTION_MILLIS)
 
     suspend fun setCompleted(id: String, completed: Boolean, now: Long) {
         db.taskDao().setCompleted(id, completed, now)

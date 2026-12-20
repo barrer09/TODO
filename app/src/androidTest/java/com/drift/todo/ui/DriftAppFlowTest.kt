@@ -187,6 +187,43 @@ class DriftAppFlowTest {
         compose.runOnIdle { assertFalse(prefs.getBoolean("reduce_motion", false)) }
     }
 
+    @Test
+    fun deletedTaskWaitsInTheTrashPageAndComesBackWithoutTheInMemoryUndo() {
+        val token = "trash-${UUID.randomUUID().toString().take(12)}"
+        val title = "$token 待删掉"
+
+        waitFor(hasContentDescription("新建任务") and isEnabled())
+        setStatus("OPEN")
+        compose.onNodeWithContentDescription("新建任务").performClick()
+        replaceInput(TitleHint, title)
+        clickScrollable("放入任务场 ↗")
+        waitForEditorToClose()
+
+        compose.onNodeWithContentDescription("搜索任务").performClick()
+        replaceInput("搜索标题或备注", token)
+        openTaskFromClearView(title, completed = false)
+        deleteCurrentTask(title)
+        waitFor(hasContentDescription("撤销") and isEnabled())
+        compose.onNodeWithContentDescription("关闭消息").performClick()
+        compose.waitUntil(timeoutMillis = TimeoutMillis) {
+            compose.onAllNodes(hasContentDescription("撤销")).fetchSemanticsNodes().isEmpty()
+        }
+
+        // With the toast gone the only way back is the trash page, which reads the table.
+        compose.onNodeWithContentDescription("打开回收站", substring = true).performClick()
+        waitFor(hasText("RECOVERY BAY / 回收站"))
+        compose.onNodeWithContentDescription("找回 $title").performClick()
+        compose.waitUntil(timeoutMillis = TimeoutMillis) {
+            compose.onAllNodes(hasContentDescription("找回 $title")).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithContentDescription("关闭RECOVERY BAY / 回收站").performClick()
+
+        openTaskFromClearView(title, completed = false)
+        deleteCurrentTask(title)
+        waitFor(hasContentDescription("关闭消息"))
+        compose.onNodeWithContentDescription("关闭消息").performClick()
+    }
+
     private fun openTaskFromClearView(title: String, completed: Boolean) {
         compose.onNodeWithContentDescription("打开可线性浏览的任务视图").performClick()
         val status = if (completed) "已完成" else "未完成"
@@ -216,7 +253,7 @@ class DriftAppFlowTest {
 
     private fun deleteCurrentTask(title: String) {
         clickScrollable("移出任务场")
-        compose.onNodeWithText("将删除「$title」。删除后可在主界面撤销。").apply {
+        compose.onNodeWithText("将删除「$title」。它会进入回收站保留 30 天，可随时找回。").apply {
             performScrollTo()
             assertIsDisplayed()
         }

@@ -14,14 +14,15 @@ import java.time.Instant
 import java.time.ZoneId
 
 @Database(
-    entities = [TaskEntity::class, CategoryEntity::class, SeedMarkerEntity::class],
-    version = 3,
+    entities = [TaskEntity::class, CategoryEntity::class, SeedMarkerEntity::class, DeletedTaskEntity::class],
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(DriftConverters::class)
 abstract class DriftDatabase : RoomDatabase() {
     internal abstract fun taskDao(): TaskDao
     internal abstract fun categoryDao(): CategoryDao
+    internal abstract fun trashDao(): TrashDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -62,11 +63,28 @@ abstract class DriftDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds the trash: deleting becomes "move to deleted_tasks" instead of a hard delete. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `deleted_tasks` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                        "`notes` TEXT NOT NULL, `categoryId` TEXT, `priority` TEXT NOT NULL, `dueAt` INTEGER, " +
+                        "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `completedAt` INTEGER, " +
+                        "`dueDay` INTEGER, `isAllDay` INTEGER NOT NULL DEFAULT 0, " +
+                        "`timeKind` TEXT NOT NULL DEFAULT 'PLAN', `deletedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`), FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE SET NULL )",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_deleted_tasks_categoryId` ON `deleted_tasks` (`categoryId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_deleted_tasks_deletedAt` ON `deleted_tasks` (`deletedAt`)")
+            }
+        }
+
         fun create(context: Context): DriftDatabase = Room.databaseBuilder(
             context.applicationContext,
             DriftDatabase::class.java,
             "drift.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
     }
 }
 

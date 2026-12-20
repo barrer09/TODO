@@ -14,6 +14,7 @@ import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TaskQuery
 import com.drift.todo.domain.TaskRules
 import com.drift.todo.domain.TaskStatus
+import com.drift.todo.domain.TrashedTask
 import com.drift.todo.location.LocationTracker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -43,6 +44,7 @@ data class DriftState(
     val message: String? = null,
     val error: Boolean = false,
     val canUndo: Boolean = false,
+    val trash: List<TrashedTask> = emptyList(),
 )
 
 private data class Operation(
@@ -51,7 +53,8 @@ private data class Operation(
     val locating: Boolean = false,
     val message: String? = null,
     val error: Boolean = false,
-    val deleted: TaskItem? = null,
+    /** The id of the task that was just deleted; the task itself lives in the trash table. */
+    val deletedId: String? = null,
 )
 
 @HiltViewModel
@@ -80,7 +83,7 @@ class DriftViewModel @Inject constructor(
         location to handled
     }
 
-    val state: StateFlow<DriftState> = combine(
+    private val field = combine(
         repository.tasks,
         repository.categories,
         query,
@@ -104,8 +107,12 @@ class DriftViewModel @Inject constructor(
             busy = op.busy,
             message = op.message,
             error = op.error,
-            canUndo = op.deleted != null,
+            canUndo = op.deletedId != null,
         )
+    }
+
+    val state: StateFlow<DriftState> = combine(field, repository.trash) { fieldState, trash ->
+        fieldState.copy(trash = trash)
     }.catch {
         if (it is CancellationException) throw it
         emit(DriftState(loading = false, message = "本地数据库无法读取，请重启应用后重试。", error = true))
@@ -133,7 +140,7 @@ class DriftViewModel @Inject constructor(
         if (saved.get<String>("status") != status.name) markLaunchNavigationHandled()
         saved["status"] = status.name
     }
-    fun dismissMessage() { operation.update { it.copy(message = null, error = false, deleted = null) } }
+    fun dismissMessage() { operation.update { it.copy(message = null, error = false, deletedId = null) } }
     fun clearError() { operation.update { if (it.error) it.copy(message = null, error = false) else it } }
     fun markLaunchNavigationHandled() { saved["launch_category_handled"] = true }
     fun startLocationUpdates() = locationTracker.startPeriodicUpdates()
@@ -181,14 +188,26 @@ class DriftViewModel @Inject constructor(
 
     fun deleteTask(task: TaskItem, onSuccess: () -> Unit) = perform(onSuccess) {
         repository.deleteTask(task.id)
-        operation.update { it.copy(message = "任务已移出任务场", deleted = task) }
+        operation.update { it.copy(message = "任务已移出任务场", deletedId = task.id) }
     }
 
     fun undoDelete() {
-        val deleted = operation.value.deleted ?: return
-        perform(clearDeleted = false) {
-            repository.restoreTask(deleted)
-            operation.update { it.copy(deleted = null, message = "任务已找回") }
+        val id = operation.value.deletedId ?: return
+        perform {
+            val restored = repository.restoreDeleted(id)
+            operation.update {
+                if (restored) it.copy(deletedId = null, message = "任务已找回")
+                else it.copy(deletedId = null, message = "这件任务已不在回收站", error = true)
+            }
+        }
+    }
+
+    /** Restores a task picked from the trash page; reads it back from the table, not from memory. */
+    fun restoreFromTrash(id: String) = perform {
+        val restored = repository.restoreDeleted(id)
+        operation.update {
+            if (restored) it.copy(message = "任务已找回")
+            else it.copy(message = "这件任务已不在回收站", error = true)
         }
     }
 
@@ -220,7 +239,7 @@ class DriftViewModel @Inject constructor(
                 busy = true,
                 error = false,
                 message = null,
-                deleted = if (clearDeleted) null else it.deleted,
+                deletedId = if (clearDeleted) null else it.deletedId,
             )
         }
         viewModelScope.launch {
@@ -251,7 +270,7 @@ class DriftViewModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                operation.update { it.copy(message = "保存失败，数据未更改，请重试。", error = true, deleted = null) }
+                operation.update { it.copy(message = "保存失败，数据未更改，请重试。", error = true, deletedId = null) }
             }
         }
     }

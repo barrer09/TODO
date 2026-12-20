@@ -11,6 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.drift.todo.data.TRASH_RETENTION_DAYS
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.LandingPoint
 import com.drift.todo.domain.Priority
@@ -160,6 +161,6 @@ internal fun TaskEditor(
             onDismiss = { showDate = false },
         )
     }
-    if (confirmDelete && initial != null) ConfirmChamber("移出任务场？", "将删除「${initial.title}」。删除后可在主界面撤销。", "删除任务", busy, { confirmDelete = false }, { onDelete(initial) })
+    if (confirmDelete && initial != null) ConfirmChamber("移出任务场？", "将删除「${initial.title}」。它会进入回收站保留 $TRASH_RETENTION_DAYS 天，可随时找回。", "删除任务", busy, { confirmDelete = false }, { onDelete(initial) })
     if (confirmDiscard) ConfirmChamber("保留这条信号吗？", "还有尚未保存的更改。回到专注舱保存，或丢弃本次修改。", "丢弃修改", busy, { confirmDiscard = false }, onDismiss)
 }
