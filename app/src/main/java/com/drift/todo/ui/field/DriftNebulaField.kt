@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -41,11 +42,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +59,7 @@ import com.drift.todo.domain.Category
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeRules
+import com.drift.todo.ui.semantics.DriftSemantics
 import com.drift.todo.ui.theme.DriftColors
 import java.time.ZoneId
 import kotlin.math.PI
@@ -193,7 +196,7 @@ fun DriftNebulaField(
             isLevel2 = selectedCategoryKey != null,
             accentColor = activeCategoryColor,
             focusRadiusPx = focusRadiusPx,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().clearAndSetSemantics { },
         )
 
         if (fieldSize.width > 0 && fieldSize.height > 0) {
@@ -244,6 +247,7 @@ fun DriftNebulaField(
                         onDragCancel = { draggingTaskId = null },
                         onTaskClick = onTaskClick,
                         onToggleComplete = onToggleComplete,
+                        onSetPriority = onSetPriority,
                     )
                 }
             }
@@ -403,11 +407,8 @@ private fun CategoryOrbLayer(
                         ),
                     )
                     .border(2.dp, orb.color.copy(alpha = if (orb.count > 0) 0.95f else 0.55f), CircleShape)
-                    .clickable(role = Role.Button) { onSelectCategory(orb.key) }
-                    .semantics {
-                        contentDescription = "${orb.name}分类，${orb.count} 件事" +
-                            (if (orb.highCount > 0) "，${orb.highCount} 件优先" else "") + "，点击进入"
-                    }
+                    .clickable(onClickLabel = DriftSemantics.openOrb(orb.name), role = Role.Button) { onSelectCategory(orb.key) }
+                    .semantics { contentDescription = DriftSemantics.orb(orb.symbol, orb.name, orb.count, orb.highCount) }
                     .padding(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -442,6 +443,7 @@ private fun TaskBubbleLayer(
     onDragCancel: (String) -> Unit,
     onTaskClick: (String) -> Unit,
     onToggleComplete: (String, Boolean) -> Unit,
+    onSetPriority: (String, Priority) -> Unit,
 ) {
     val density = LocalDensity.current
     val w = fieldSize.width.toFloat()
@@ -456,6 +458,7 @@ private fun TaskBubbleLayer(
             color = DriftColors.Lime.copy(alpha = 0.72f),
             fontSize = 11.sp,
             modifier = Modifier
+                .clearAndSetSemantics { }
                 .offset {
                     IntOffset((center.x - with(density) { 28.dp.toPx() }).roundToInt(), (center.y - focusRadiusPx + with(density) { 8.dp.toPx() }).roundToInt())
                 },
@@ -546,6 +549,7 @@ private fun TaskBubbleLayer(
         val currentOnDragEnd by rememberUpdatedState(onDragEnd)
         val currentOnDragCancel by rememberUpdatedState(onDragCancel)
         val dueLabel = TimeRules.dueShortLabel(task, zone)
+        val categoryName = categories.firstOrNull { it.id == task.categoryId }?.name ?: "随手记"
 
         var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -610,14 +614,14 @@ private fun TaskBubbleLayer(
                         if (task.isCompleted) Color(0xFF24324F) else accent.copy(alpha = 0.85f),
                         RoundedCornerShape(999.dp),
                     )
-                    .clickable(role = Role.Button) { onTaskClick(task.id) }
+                    .clickable(onClickLabel = DriftSemantics.openTask(task.title), role = Role.Button) { onTaskClick(task.id) }
                     .semantics(mergeDescendants = false) {
-                        contentDescription = "${task.title}，${if (task.isCompleted) "已完成" else "未完成"}，点击打开详情"
-                        customActions = listOf(
-                            CustomAccessibilityAction(if (task.isCompleted) "重新开启" else "完成任务") {
-                                onToggleComplete(task.id, !task.isCompleted)
-                                true
-                            },
+                        contentDescription = task.title
+                        stateDescription = DriftSemantics.taskState(task, categoryName, zone)
+                        customActions = DriftSemantics.taskActions(
+                            task = task,
+                            onSetCompleted = { onToggleComplete(task.id, it) },
+                            onSetPriority = { onSetPriority(task.id, it) },
                         )
                     }
                     .padding(start = 2.dp, end = 14.dp),
@@ -628,13 +632,16 @@ private fun TaskBubbleLayer(
                     Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable(
+                        .toggleable(
+                            value = task.isCompleted,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            role = Role.Button,
-                        ) { onToggleComplete(task.id, !task.isCompleted) }
+                            role = Role.Checkbox,
+                            onValueChange = { onToggleComplete(task.id, it) },
+                        )
                         .semantics {
                             contentDescription = if (task.isCompleted) "取消完成：${task.title}" else "完成：${task.title}"
+                            stateDescription = DriftSemantics.completion(task.isCompleted)
                         },
                     contentAlignment = Alignment.Center,
                 ) {

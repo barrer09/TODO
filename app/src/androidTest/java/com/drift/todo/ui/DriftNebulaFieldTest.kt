@@ -57,7 +57,7 @@ class DriftNebulaFieldTest {
         }
 
         // Level 1: category orbs are displayed, individual task titles are not yet shown.
-        compose.onNodeWithContentDescription("工作分类，1 件事，1 件优先，点击进入").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("◈ 工作，1 件待办，1 件高优先级").assertIsDisplayed().performClick()
 
         // Level 2: work task is shown, life task is hidden.
         compose.onNodeWithText("整理复盘").assertIsDisplayed()
@@ -155,7 +155,7 @@ class DriftNebulaFieldTest {
         }
 
         categories.forEach { cat ->
-            compose.onNodeWithContentDescription("${cat.name}分类，0 件事，点击进入").assertIsDisplayed()
+            compose.onNodeWithContentDescription("◈ ${cat.name}，0 件待办，0 件高优先级").assertIsDisplayed()
         }
     }
 

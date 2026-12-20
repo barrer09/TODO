@@ -3,6 +3,8 @@ package com.drift.todo.ui
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -64,14 +66,22 @@ class DriftUiTest {
                 performScrollTo()
                 performTextInput("  写 Compose 测试  ")
             }
-        compose.onNodeWithText("放入任务场 ↗").apply {
-            performScrollTo()
-            performClick()
-        }
+        clickWhenEnabled("放入任务场 ↗")
 
         compose.runOnIdle {
             assertEquals("写 Compose 测试", saved?.title)
             assertEquals(Priority.NORMAL, saved?.priority)
+        }
+    }
+
+    /** After text input the save button may briefly still be disabled; wait for it, then click. */
+    private fun clickWhenEnabled(label: String) {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodes(hasText(label) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(label).apply {
+            performScrollTo()
+            performClick()
         }
     }
 
@@ -108,10 +118,7 @@ class DriftUiTest {
                 performTextClearance()
                 performTextInput("项目")
             }
-        compose.onNodeWithText("保存领域").apply {
-            performScrollTo()
-            performClick()
-        }
+        clickWhenEnabled("保存领域")
         compose.runOnIdle {
             assertEquals(category.id, saved?.id)
             assertEquals("项目", saved?.name)

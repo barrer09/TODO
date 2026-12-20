@@ -1,8 +1,14 @@
 package com.drift.todo.ui
 
+import android.content.Context
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -28,6 +34,8 @@ import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -145,8 +153,8 @@ class DriftAppFlowTest {
 
     @Test
     fun levelTwoSurvivesActivityRecreationAndBackReturnsToLevelOne() {
-        waitFor(hasContentDescription("随手记分类", substring = true))
-        compose.onNodeWithContentDescription("随手记分类", substring = true).performClick()
+        waitFor(hasContentDescription("随手记", substring = true))
+        compose.onNodeWithContentDescription("随手记", substring = true).performClick()
         waitFor(hasText("分类内事项"))
         compose.onNodeWithText("分类内事项").assertIsDisplayed()
 
@@ -159,11 +167,34 @@ class DriftAppFlowTest {
         compose.onNodeWithText("分类星环").assertIsDisplayed()
     }
 
+    @Test
+    fun reduceMotionSwitchIsVisibleInHelpAndRemembersItsChoice() {
+        val prefs = compose.activity.getSharedPreferences("drift_preferences", Context.MODE_PRIVATE)
+        compose.onNodeWithContentDescription("使用指引").performClick()
+        waitFor(hasContentDescription("减少动效"))
+        compose.onNodeWithContentDescription("减少动效").assertIsOff()
+        compose.onNodeWithContentDescription("减少动效").performClick()
+        compose.onNodeWithContentDescription("减少动效").assertIsOn()
+        compose.runOnIdle { assertTrue(prefs.getBoolean("reduce_motion", false)) }
+
+        compose.onNodeWithContentDescription("关闭FLIGHT MANUAL / 使用指引").performClick()
+        compose.onNodeWithContentDescription("使用指引").performClick()
+        waitFor(hasContentDescription("减少动效"))
+        compose.onNodeWithContentDescription("减少动效").assertIsOn()
+        compose.onNodeWithContentDescription("减少动效").performClick()
+        compose.onNodeWithContentDescription("减少动效").assertIsOff()
+        compose.onNodeWithContentDescription("关闭FLIGHT MANUAL / 使用指引").performClick()
+        compose.runOnIdle { assertFalse(prefs.getBoolean("reduce_motion", false)) }
+    }
+
     private fun openTaskFromClearView(title: String, completed: Boolean) {
         compose.onNodeWithContentDescription("打开可线性浏览的任务视图").performClick()
         val status = if (completed) "已完成" else "未完成"
-        val task = hasContentDescription("$title，", substring = true) and
-            hasContentDescription("，$status，打开详情", substring = true)
+        val inStructurePage = hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.IsDialog))
+        val task = hasContentDescription(title) and inStructurePage and
+            SemanticsMatcher("state contains $status") { node ->
+                node.config.getOrNull(SemanticsProperties.StateDescription)?.contains("，$status，") == true
+            }
         waitFor(task)
         compose.onNode(task).apply {
             performScrollTo()

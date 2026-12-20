@@ -10,12 +10,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -23,15 +21,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,10 +43,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.TaskStatus
-import com.drift.todo.domain.TimeRules
 import com.drift.todo.presentation.DriftViewModel
 import com.drift.todo.ui.field.DriftNebulaField
 import com.drift.todo.ui.field.UncategorizedOrbKey
+import com.drift.todo.ui.semantics.DriftPreferences
 
 @Composable
 fun DriftApp(viewModel: DriftViewModel) {
@@ -58,6 +60,9 @@ fun DriftApp(viewModel: DriftViewModel) {
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showStructure by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val preferences = remember(context) { DriftPreferences(context) }
+    var reduceMotion by rememberSaveable { mutableStateOf(preferences.reduceMotion) }
 
     val activeCategory = state.categories.firstOrNull { it.id == activeOrbKey }
     val selected = state.allTasks.firstOrNull { it.id == selectedId }
@@ -241,7 +246,7 @@ fun DriftApp(viewModel: DriftViewModel) {
                     onToggleComplete = { id, completed -> viewModel.complete(id, completed) },
                     onSetPriority = viewModel::setPriority,
                     modifier = Modifier.fillMaxSize(),
-                    animateMotion = !modalOpen,
+                    animateMotion = !modalOpen && !reduceMotion,
                 )
             }
         }
@@ -323,30 +328,54 @@ fun DriftApp(viewModel: DriftViewModel) {
         )
     }
     if (showStructure) {
-        Chamber("STRUCTURE / 列表视图", { showStructure = false }, scrollable = false) {
-            DriftText("与主界面使用相同的状态和搜索条件。", size = 13, color = Fog)
-            if (state.tasks.isEmpty()) DriftText("暂无匹配任务。", color = Fog)
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                items(state.tasks, key = { it.id }) { task ->
-                    val category = state.categories.firstOrNull { it.id == task.categoryId }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OrbitAction(task.title, { showStructure = false; selectedId = task.id }, Modifier.fillMaxWidth(), description = "${task.title}，${category?.name ?: "随手记"}，${if (task.isCompleted) "已完成" else "未完成"}，打开详情")
-                        val note = TimeRules.landingNote(task, System.currentTimeMillis())
-                        DriftText(
-                            "${category?.name ?: "随手记"} · ${formatLanding(task)}" + (note?.let { " · $it" } ?: ""),
-                            size = 12,
-                            color = if (note != null) Coral else Fog,
-                        )
-                        OrbitAction(if (task.isCompleted) "重新开启" else "标记已完成", { viewModel.complete(task.id, !task.isCompleted) }, enabled = !state.busy)
-                    }
-                }
-            }
-        }
+        DriftStructurePage(
+            tasks = state.tasks,
+            categories = state.categories,
+            busy = state.busy,
+            onTaskClick = { showStructure = false; selectedId = it },
+            onToggleComplete = { id, completed -> viewModel.complete(id, completed) },
+            onSetPriority = viewModel::setPriority,
+            onDismiss = { showStructure = false },
+        )
     }
     if (showHelp) {
         Chamber("FLIGHT MANUAL / 使用指引", { showHelp = false }) {
             DriftText("把事放轻一点。", size = 28, weight = FontWeight.Light)
             DriftText("○ 首页是飘浮的分类气泡：点开一个分类，就能看到里面的待办。\n\n◈ 点击任务左侧的发光圆环即可直接完成；点击任务名称可编辑备注、分类或可选时间。\n\n✦ 把任务拖进中心「优先焦点」圈可设为高优先，拖出则恢复普通。\n\n⌕ 顶部搜索可直接跨全部分类查找事项；「≡」可随时切换列表视图。\n\n△ 分类可自由新增、改名、换色和删除，删除分类不会删除任务。", color = Fog)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0C1429))
+                    .toggleable(
+                        value = reduceMotion,
+                        role = Role.Switch,
+                        onValueChange = { reduceMotion = it; preferences.reduceMotion = it },
+                    )
+                    .semantics {
+                        contentDescription = "减少动效"
+                        stateDescription = if (reduceMotion) "已开启" else "未开启"
+                    }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f).clearAndSetSemantics { }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    DriftText("减少动效", size = 15, color = Ink, weight = FontWeight.Medium)
+                    DriftText("暂停星尘飘移与气泡浮动，只留下静止的星场。", size = 12, color = Fog)
+                }
+                Box(
+                    Modifier
+                        .size(width = 46.dp, height = 26.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (reduceMotion) Lime else Color(0xFF1A2742))
+                        .padding(3.dp)
+                        .clearAndSetSemantics { },
+                    contentAlignment = if (reduceMotion) Alignment.CenterEnd else Alignment.CenterStart,
+                ) {
+                    Box(Modifier.size(20.dp).clip(CircleShape).background(if (reduceMotion) Color(0xFF050914) else Fog))
+                }
+            }
             DriftText("任务、分类与定位仅存于本机\n不参与云备份或设备迁移\n无账号 · 联网仅用于系统地名解析", size = 12, mono = true, color = Lime)
         }
     }
