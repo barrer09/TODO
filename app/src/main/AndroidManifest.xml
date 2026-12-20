@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
+    <!-- 本机数据不参与云备份；dataExtractionRules 另行禁止 Android 12+ 设备迁移。 -->
     <application
         android:name=".DriftApplication"
         android:allowBackup="false"

@@ -80,8 +80,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.LandingPoint
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
+import com.drift.todo.domain.TimeRules
 import com.drift.todo.ui.theme.DriftColors
 import java.time.Instant
 import java.time.LocalDate
@@ -126,7 +128,7 @@ fun DriftTaskField(
     categories: List<Category>,
     onTaskClick: (String) -> Unit,
     onCreateAt: (Long?, String?) -> Unit,
-    onMoveTask: (String, Long?, String?) -> Unit,
+    onMoveTask: (String, LandingPoint?, String?) -> Unit,
     onCompleteTask: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -151,10 +153,9 @@ fun DriftTaskField(
     val lanes = remember(tasks, categories, zone, dayWidth) {
         makeLanes(tasks, categories, zone, (TaskWidth.value + 20f) / dayWidth.value)
     }
-    val unscheduled = remember(tasks) { tasks.filter { it.dueAt == null } }
+    val unscheduled = remember(tasks, zone) { tasks.filter { TimeRules.localDateOf(it, zone) == null } }
     val dates = remember(tasks, zone) {
-        tasks.mapNotNull { it.dueAt?.let { due -> Instant.ofEpochMilli(due).atZone(zone).toLocalDate().toEpochDay() } }
-            .distinct().sorted()
+        tasks.mapNotNull { TimeRules.localDateOf(it, zone)?.toEpochDay() }.distinct().sorted()
     }
     val earliest = min(todayDay, dates.firstOrNull()?.toDouble() ?: todayDay) - 36_500.0
     val latest = max(todayDay, dates.lastOrNull()?.toDouble() ?: todayDay) + 36_500.0
@@ -200,11 +201,19 @@ fun DriftTaskField(
                 laneViewport.contains(moving.pointer) -> {
                     val target = dropZones.values.firstOrNull { it.bounds.contains(moving.pointer) }
                     if (target != null) {
-                        val due = dateAtX(moving.pointer.x).atTime(
-                            moving.task.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalTime() }
-                                ?: LocalTime.of(9, 0),
-                        ).atZone(zone).toInstant().toEpochMilli()
-                        onMoveTask(moving.task.id, due, target.categoryId)
+                        val date = dateAtX(moving.pointer.x)
+                        val landing = if (moving.task.isAllDay) {
+                            LandingPoint(dueAt = null, dueDay = date.toEpochDay(), isAllDay = true)
+                        } else {
+                            val clock = moving.task.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalTime() }
+                                ?: LocalTime.of(9, 0)
+                            LandingPoint(
+                                dueAt = date.atTime(clock).atZone(zone).toInstant().toEpochMilli(),
+                                dueDay = date.toEpochDay(),
+                                isAllDay = false,
+                            )
+                        }
+                        onMoveTask(moving.task.id, landing, target.categoryId)
                         feedback = "已移动至 ${dateAtX(moving.pointer.x).format(DayLabel)} · ${target.name}"
                     } else feedback = "未命中泳道，移动已取消"
                 }
@@ -537,14 +546,14 @@ private fun TrackRow(
         }
         visible.forEach { timed ->
             val task = timed.task
-            val due = requireNotNull(task.dueAt)
+            val date = TimeRules.localDateOf(task, zone) ?: return@forEach
+            val clock = task.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).format(TimeLabel) } ?: "整天"
             TaskNode(
                 task = task,
                 color = lane.color,
-                metadata = Instant.ofEpochMilli(due).atZone(zone).format(TimeLabel) +
+                metadata = clock +
                     (if (task.priority == Priority.HIGH) " · 优先" else "") + (if (task.isCompleted) " · 已完成" else ""),
-                accessibilityMetadata = Instant.ofEpochMilli(due).atZone(zone).format(DayLabel) + " " +
-                    Instant.ofEpochMilli(due).atZone(zone).format(TimeLabel) + "，${lane.name}",
+                accessibilityMetadata = date.format(DayLabel) + " " + clock + "，${lane.name}",
                 rootOrigin = rootOrigin,
                 isDragging = draggingId == task.id,
                 onClick = onClick,
@@ -703,11 +712,13 @@ private fun Rect.relativeTo(origin: Offset): Rect = Rect(left - origin.x, top - 
 private fun makeLanes(tasks: List<TaskItem>, categories: List<Category>, zone: ZoneId, separationDays: Float): List<FieldLane> {
     val ordered = categories.distinctBy { it.id }.sortedWith(compareBy<Category> { it.sortOrder }.thenBy { it.name })
     val validIds = ordered.map { it.id }.toSet()
-    val grouped = tasks.filter { it.dueAt != null }.groupBy { it.categoryId?.takeIf(validIds::contains) }
+    val grouped = tasks.filter { TimeRules.localDateOf(it, zone) != null }.groupBy { it.categoryId?.takeIf(validIds::contains) }
     return (ordered.map { it as Category? } + listOf(null)).mapIndexed { categoryIndex, category ->
         val timed = grouped[category?.id].orEmpty().map { task ->
-            val local = Instant.ofEpochMilli(task.dueAt!!).atZone(zone)
-            TimedTask(task, local.toLocalDate().toEpochDay() + local.toLocalTime().toNanoOfDay() / 86_400_000_000_000.0)
+            val date = TimeRules.localDateOf(task, zone)!!
+            val fraction = task.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalTime().toNanoOfDay() / 86_400_000_000_000.0 }
+                ?: 0.0
+            TimedTask(task, date.toEpochDay() + fraction)
         }.sortedWith(compareBy<TimedTask> { it.day }.thenBy { it.task.id })
         val tracks = mutableListOf<MutableList<TimedTask>>()
         val ends = PriorityQueue(compareBy<TrackEnd> { it.until }.thenBy { it.index })

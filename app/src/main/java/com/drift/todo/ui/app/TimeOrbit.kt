@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.drift.todo.domain.LandingPoint
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -45,13 +46,21 @@ internal fun parseOrbitTime(raw: String): LocalTime? {
 }
 
 @Composable
-internal fun TimeOrbit(current: Long?, onChoose: (Long?) -> Unit, onDismiss: () -> Unit) {
+internal fun TimeOrbit(
+    current: Long?,
+    currentDay: Long? = null,
+    allDay: Boolean = false,
+    onChoose: (LandingPoint) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val zone = ZoneId.systemDefault()
     val initial = current?.let { Instant.ofEpochMilli(it).atZone(zone) }
-    var selected by rememberSaveable(current) { mutableStateOf((initial?.toLocalDate() ?: LocalDate.now()).toString()) }
-    var monthString by rememberSaveable(current) { mutableStateOf(YearMonth.from(LocalDate.parse(selected)).toString()) }
-    var time by rememberSaveable(current) { mutableStateOf(initial?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "18:00") }
-    var error by rememberSaveable(current) { mutableStateOf(false) }
+    val startDay = currentDay?.let { LocalDate.ofEpochDay(it) } ?: initial?.toLocalDate() ?: LocalDate.now()
+    var selected by rememberSaveable(current, currentDay) { mutableStateOf(startDay.toString()) }
+    var monthString by rememberSaveable(current, currentDay) { mutableStateOf(YearMonth.from(LocalDate.parse(selected)).toString()) }
+    var time by rememberSaveable(current, currentDay) { mutableStateOf(initial?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "") }
+    var wholeDay by rememberSaveable(current, currentDay) { mutableStateOf(allDay) }
+    var error by rememberSaveable(current, currentDay) { mutableStateOf(false) }
     val month = YearMonth.parse(monthString)
     Chamber("TIME ORBIT / 选择时间落点", onDismiss) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -86,13 +95,39 @@ internal fun TimeOrbit(current: Long?, onChoose: (Long?) -> Unit, onDismiss: () 
             OrbitAction("明天", { val day = LocalDate.now().plusDays(1); selected = day.toString(); monthString = YearMonth.from(day).toString() }, Modifier.weight(1f))
         }
         DriftText("${selected} · 本机时区 ${zone.id}", size = 12, color = Fog)
-        SignalInput(time, { time = it.take(5); error = false }, "时间 HH:mm，例如 18:30")
-        if (error) DriftText("请输入有效时间，例如 09:30 或 18:00。", color = Coral, size = 13)
+        OrbitAction(
+            if (wholeDay) "整天 · 这天没有具体时刻" else "整天 · 只落到某一天",
+            { wholeDay = !wholeDay; error = false },
+            Modifier.fillMaxWidth(),
+            selected = wholeDay,
+            description = if (wholeDay) "取消整天，回到具体时刻" else "把落点设为整天，不带具体时刻",
+        )
+        if (wholeDay) {
+            DriftText("整天：这一天只标记日期，不会因为某个时刻而过期。", size = 12, color = Fog)
+        } else {
+            SignalInput(time, { time = it.take(5); error = false }, "时间 HH:mm，例如 18:30")
+            if (error) DriftText("请输入有效时间，例如 09:30 或 18:00。", color = Coral, size = 13)
+        }
         OrbitAction("确定时间落点 ↗", {
-            val parsed = parseOrbitTime(time)
-            if (parsed == null) error = true else onChoose(LocalDate.parse(selected).atTime(parsed).atZone(zone).toInstant().toEpochMilli())
+            val day = LocalDate.parse(selected)
+            if (wholeDay) {
+                onChoose(LandingPoint(dueAt = null, dueDay = day.toEpochDay(), isAllDay = true))
+            } else {
+                val parsed = parseOrbitTime(time)
+                if (parsed == null) {
+                    error = true
+                } else {
+                    onChoose(
+                        LandingPoint(
+                            dueAt = day.atTime(parsed).atZone(zone).toInstant().toEpochMilli(),
+                            dueDay = day.toEpochDay(),
+                            isAllDay = false,
+                        ),
+                    )
+                }
+            }
         }, Modifier.fillMaxWidth(), selected = true)
-        OrbitAction("不安排日期", { onChoose(null) }, Modifier.fillMaxWidth())
+        OrbitAction("不安排日期", { onChoose(LandingPoint()) }, Modifier.fillMaxWidth())
     }
 }
 

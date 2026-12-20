@@ -30,7 +30,7 @@ object TaskRules {
         return filtered.sortedWith(
             compareBy<TaskItem> { it.isCompleted }
                 .thenByDescending { it.priority.weight }
-                .thenBy(nullsLast(naturalOrder())) { it.dueAt }
+                .thenBy(nullsLast(naturalOrder())) { TimeRules.sortKey(it) }
                 .thenByDescending { it.createdAt },
         )
     }

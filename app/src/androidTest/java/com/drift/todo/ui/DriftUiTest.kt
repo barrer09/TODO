@@ -12,8 +12,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.LandingPoint
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
+import com.drift.todo.domain.TimeRules
 import com.drift.todo.ui.app.CategoryStudio
 import com.drift.todo.ui.app.TaskEditor
 import com.drift.todo.ui.app.TimeOrbit
@@ -22,8 +24,10 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -144,7 +148,7 @@ class DriftUiTest {
         val zone = ZoneId.systemDefault()
         val startingDate = LocalDate.of(2025, 3, 15)
         val initial = startingDate.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
-        var chosen: Long? = null
+        var chosen: LandingPoint? = null
         compose.setContent {
             DriftTheme {
                 TimeOrbit(current = initial, onChoose = { chosen = it }, onDismiss = {})
@@ -173,7 +177,11 @@ class DriftUiTest {
 
         val expected = LocalDate.of(2025, 4, 17).atTime(LocalTime.of(9, 45))
             .atZone(zone).toInstant().toEpochMilli()
-        compose.runOnIdle { assertEquals(expected, chosen) }
+        compose.runOnIdle {
+            assertEquals(expected, chosen?.dueAt)
+            assertEquals(LocalDate.of(2025, 4, 17).toEpochDay(), chosen?.dueDay)
+            assertFalse(chosen?.isAllDay ?: true)
+        }
     }
 
     @Test
@@ -414,7 +422,7 @@ class DriftUiTest {
         val zone = ZoneId.systemDefault()
         val startingDate = LocalDate.of(2025, 3, 15)
         val initial = startingDate.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
-        var chosen: Long? = null
+        var chosen: LandingPoint? = null
         compose.setContent {
             DriftTheme {
                 TimeOrbit(current = initial, onChoose = { chosen = it }, onDismiss = {})
@@ -433,6 +441,55 @@ class DriftUiTest {
 
         val expected = LocalDate.of(2025, 3, 15).atTime(LocalTime.of(9, 5))
             .atZone(zone).toInstant().toEpochMilli()
-        compose.runOnIdle { assertEquals(expected, chosen) }
+        compose.runOnIdle { assertEquals(expected, chosen?.dueAt) }
+    }
+
+    @Test
+    fun taskEditor_wholeDayLandingSavesTheDayWithoutAClock() {
+        var saved: TaskItem? = null
+        compose.setContent {
+            DriftTheme {
+                TaskEditor(
+                    initial = null,
+                    initialDue = null,
+                    initialCategory = null,
+                    categories = emptyList(),
+                    busy = false,
+                    onSave = { saved = it },
+                    onComplete = {},
+                    onDelete = {},
+                    onManageCategories = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("这一刻，想做什么？").performTextInput("体检")
+        compose.onNodeWithText("还未安排时间").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("整天 · 只落到某一天").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("确定时间落点 ↗").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("放入任务场 ↗").apply {
+            performScrollTo()
+            performClick()
+        }
+
+        compose.runOnIdle {
+            val task = saved
+            assertNotNull(task)
+            assertEquals("体检", task?.title)
+            assertTrue("整天必须没有具体时刻", task?.dueAt == null)
+            assertTrue(task?.isAllDay == true)
+            assertNotNull(task?.dueDay)
+            assertTrue(TimeRules.dueLabel(task!!).endsWith("整天"))
+        }
     }
 }

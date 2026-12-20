@@ -56,10 +56,9 @@ import androidx.compose.ui.unit.sp
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
+import com.drift.todo.domain.TimeRules
 import com.drift.todo.ui.theme.DriftColors
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -76,7 +75,6 @@ internal object DriftMotionConfig {
     var enabled: Boolean = true
 }
 
-private val NebulaTimeFormat = DateTimeFormatter.ofPattern("MM.dd HH:mm")
 
 private val NebulaStars = listOf(
     Triple(0.11f, 0.14f, DriftColors.Lime),
@@ -547,7 +545,7 @@ private fun TaskBubbleLayer(
         val currentOnDragStart by rememberUpdatedState(onDragStart)
         val currentOnDragEnd by rememberUpdatedState(onDragEnd)
         val currentOnDragCancel by rememberUpdatedState(onDragCancel)
-        val dueLabel = task.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).format(NebulaTimeFormat) }
+        val dueLabel = TimeRules.dueShortLabel(task, zone)
 
         var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
 

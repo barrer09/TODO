@@ -17,7 +17,8 @@ internal interface TaskDao {
     @Query(
         "UPDATE tasks SET title = :title, notes = :notes, categoryId = :categoryId, " +
             "priority = :priority, dueAt = :dueAt, createdAt = :createdAt, " +
-            "updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :id",
+            "updatedAt = :updatedAt, completedAt = :completedAt, dueDay = :dueDay, " +
+            "isAllDay = :isAllDay, timeKind = :timeKind WHERE id = :id",
     )
     suspend fun update(
         id: String,
@@ -29,6 +30,9 @@ internal interface TaskDao {
         createdAt: Long,
         updatedAt: Long,
         completedAt: Long?,
+        dueDay: Long?,
+        isAllDay: Boolean,
+        timeKind: com.drift.todo.domain.TimeKind,
     ): Int
 
     @Query("DELETE FROM tasks WHERE id = :id")

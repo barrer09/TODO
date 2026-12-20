@@ -7,6 +7,7 @@ import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TaskRules
+import com.drift.todo.domain.TimeRules
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -31,7 +32,7 @@ class DriftRepository(private val db: DriftDatabase) {
     }
 
     suspend fun saveTask(task: TaskItem) {
-        val validated = task.copy(title = TaskRules.validateTitle(task.title))
+        val validated = TimeRules.normalize(task.copy(title = TaskRules.validateTitle(task.title)))
         val entity = validated.toEntity()
         db.withTransaction {
             if (db.taskDao().update(
@@ -44,6 +45,9 @@ class DriftRepository(private val db: DriftDatabase) {
                     createdAt = entity.createdAt,
                     updatedAt = entity.updatedAt,
                     completedAt = entity.completedAt,
+                    dueDay = entity.dueDay,
+                    isAllDay = entity.isAllDay,
+                    timeKind = entity.timeKind,
                 ) == 0
             ) {
                 db.taskDao().insert(entity)
@@ -64,7 +68,7 @@ class DriftRepository(private val db: DriftDatabase) {
     }
 
     suspend fun restoreTask(task: TaskItem) {
-        val validated = task.copy(title = TaskRules.validateTitle(task.title))
+        val validated = TimeRules.normalize(task.copy(title = TaskRules.validateTitle(task.title)))
         db.withTransaction {
             val validCategoryId = validated.categoryId?.takeIf { db.categoryDao().existsById(it) }
             val entity = validated.copy(categoryId = validCategoryId).toEntity()
@@ -78,6 +82,9 @@ class DriftRepository(private val db: DriftDatabase) {
                     createdAt = entity.createdAt,
                     updatedAt = entity.updatedAt,
                     completedAt = entity.completedAt,
+                    dueDay = entity.dueDay,
+                    isAllDay = entity.isAllDay,
+                    timeKind = entity.timeKind,
                 ) == 0
             ) {
                 db.taskDao().insert(entity)

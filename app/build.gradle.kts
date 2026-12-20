@@ -65,7 +65,9 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("androidx.arch.core:core-testing:2.2.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
+    // 3.8.0-alpha04 replaces the removed InputManager.getInstance() reflection with
+    // Context.getSystemService(InputManager::class.java); 3.6.1/3.7.0 crash on API 37.
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.8.0-alpha04")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

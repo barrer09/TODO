@@ -10,3 +10,7 @@ local.properties
 .tmp/
 .android-home/
 artifacts/
+# Local emulator state for the instrumented tests (AVD images and a throwaway HOME).
+.avd-home/
+.home/
+.cache/

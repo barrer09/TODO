@@ -53,9 +53,9 @@ class DriftTaskFieldDragTest {
                     categories = listOf(work, life),
                     onTaskClick = {},
                     onCreateAt = { _, _ -> },
-                    onMoveTask = { id, due, cat ->
+                    onMoveTask = { id, landing, cat ->
                         movedId = id
-                        movedDue = due
+                        movedDue = landing?.dueAt
                         movedCategory = cat
                     },
                     onCompleteTask = {},
@@ -163,9 +163,9 @@ class DriftTaskFieldDragTest {
                     categories = listOf(work),
                     onTaskClick = {},
                     onCreateAt = { _, _ -> },
-                    onMoveTask = { id, due, cat ->
+                    onMoveTask = { id, landing, cat ->
                         movedId = id
-                        movedDue = due
+                        movedDue = landing?.dueAt
                         movedCategory = cat
                     },
                     onCompleteTask = {},

@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <include domain="database" path="drift.db" />
+    <!-- Android 11 及以下：任务、分类、分类坐标与定位缓存均不备份。
+         整域排除同时覆盖 SQLite 的 WAL/SHM 附属文件；新增本机存储时须复核此边界。 -->
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
 </full-backup-content>

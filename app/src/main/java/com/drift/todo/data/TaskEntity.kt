@@ -1,11 +1,13 @@
 package com.drift.todo.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
+import com.drift.todo.domain.TimeKind
 
 @Entity(
     tableName = "tasks",
@@ -21,6 +23,7 @@ import com.drift.todo.domain.TaskItem
         Index(value = ["categoryId"]),
         Index(value = ["completedAt"]),
         Index(value = ["dueAt"]),
+        Index(value = ["dueDay"]),
         Index(value = ["createdAt"]),
     ],
 )
@@ -34,6 +37,11 @@ internal data class TaskEntity(
     val createdAt: Long,
     val updatedAt: Long,
     val completedAt: Long?,
+    val dueDay: Long?,
+    @ColumnInfo(defaultValue = "0")
+    val isAllDay: Boolean,
+    @ColumnInfo(defaultValue = "'PLAN'")
+    val timeKind: TimeKind,
 )
 
 internal fun TaskEntity.toDomain(): TaskItem = TaskItem(
@@ -46,6 +54,9 @@ internal fun TaskEntity.toDomain(): TaskItem = TaskItem(
     createdAt = createdAt,
     updatedAt = updatedAt,
     completedAt = completedAt,
+    dueDay = dueDay,
+    isAllDay = isAllDay,
+    timeKind = timeKind,
 )
 
 internal fun TaskItem.toEntity(): TaskEntity = TaskEntity(
@@ -58,4 +69,7 @@ internal fun TaskItem.toEntity(): TaskEntity = TaskEntity(
     createdAt = createdAt,
     updatedAt = updatedAt,
     completedAt = completedAt,
+    dueDay = dueDay,
+    isAllDay = isAllDay,
+    timeKind = timeKind,
 )

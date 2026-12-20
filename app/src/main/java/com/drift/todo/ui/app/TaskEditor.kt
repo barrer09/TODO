@@ -12,8 +12,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.LandingPoint
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
+import com.drift.todo.domain.TimeKind
+import com.drift.todo.domain.TimeRules
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -21,9 +24,12 @@ import java.util.UUID
 
 private val DueDateFormatter = DateTimeFormatter.ofPattern("MM月dd日 HH:mm")
 
-internal fun formatDue(value: Long?): String = value?.let {
+internal fun formatInstant(value: Long?): String = value?.let {
     Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DueDateFormatter)
 } ?: "还未安排时间"
+
+/** The landing point of a task as the user reads it. */
+internal fun formatLanding(task: TaskItem): String = TimeRules.dueLabel(task)
 
 @Composable
 internal fun TaskEditor(
@@ -45,12 +51,20 @@ internal fun TaskEditor(
     var priority by rememberSaveable(initial?.id) { mutableStateOf(initial?.priority?.name ?: Priority.NORMAL.name) }
     val startingCategory = if (initial != null) initial.categoryId else initialCategory
     val startingDue = if (initial != null) initial.dueAt else initialDue
+    val startingDay = if (initial != null) initial.dueDay else initialDue?.let { TimeRules.epochDayOf(it) }
+    val startingAllDay = initial?.isAllDay ?: false
+    val startingKind = initial?.timeKind ?: TimeKind.PLAN
     var categoryId by rememberSaveable(initial?.id) { mutableStateOf(startingCategory) }
     var dueAt by rememberSaveable(initial?.id) { mutableStateOf(startingDue) }
+    var dueDay by rememberSaveable(initial?.id) { mutableStateOf(startingDay) }
+    var isAllDay by rememberSaveable(initial?.id) { mutableStateOf(startingAllDay) }
+    var timeKind by rememberSaveable(initial?.id) { mutableStateOf(startingKind.name) }
     var showDate by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
-    val dirty = title != (initial?.title ?: "") || notes != (initial?.notes ?: "") || priority != (initial?.priority?.name ?: Priority.NORMAL.name) || categoryId != startingCategory || dueAt != startingDue
+    val dirty = title != (initial?.title ?: "") || notes != (initial?.notes ?: "") ||
+        priority != (initial?.priority?.name ?: Priority.NORMAL.name) || categoryId != startingCategory ||
+        dueAt != startingDue || dueDay != startingDay || isAllDay != startingAllDay || timeKind != startingKind.name
     val dismiss = { if (!busy) { if (dirty) confirmDiscard = true else onDismiss() } }
     val draft: () -> TaskItem = {
         val now = System.currentTimeMillis()
@@ -59,6 +73,7 @@ internal fun TaskEditor(
             categoryId = categoryId.takeIf { id -> categories.any { it.id == id } },
             priority = Priority.valueOf(priority), dueAt = dueAt,
             createdAt = initial?.createdAt ?: now, updatedAt = now, completedAt = initial?.completedAt,
+            dueDay = dueDay, isAllDay = isAllDay, timeKind = TimeKind.valueOf(timeKind),
         )
     }
 
@@ -80,10 +95,41 @@ internal fun TaskEditor(
         OrbitAction("＋ 自定义领域", onManageCategories, enabled = !busy)
 
         DriftText("02 / 时间落点", size = 12, color = Fog, mono = true)
-        OrbitAction(formatDue(dueAt), { showDate = true }, Modifier.fillMaxWidth(), enabled = !busy)
-        if (dueAt != null && dueAt!! < System.currentTimeMillis() && initial?.isCompleted != true) DriftText("已超过这个时间，可以重新选择落点。", size = 12, color = Coral)
+        OrbitAction(
+            TimeRules.dueLabelOf(dueAt, dueDay, isAllDay),
+            { showDate = true },
+            Modifier.fillMaxWidth(),
+            enabled = !busy,
+            description = "选择时间落点：某一天，或某一天的某个时刻",
+        )
+        val draftTask = draft()
+        val landingNote = TimeRules.landingNote(draftTask, System.currentTimeMillis())
+        if (landingNote != null) {
+            val overdue = TimeRules.isOverdue(draftTask, System.currentTimeMillis())
+            DriftText(
+                if (overdue) "$landingNote · 承诺已经错过，可以重新选择落点。" else "$landingNote · 可以重新选择落点。",
+                size = 12,
+                color = if (overdue) Coral else Fog,
+            )
+        }
 
-        DriftText("03 / 引力强度 · 优先级", size = 12, color = Fog, mono = true)
+        DriftText("03 / 这个时间意味着什么", size = 12, color = Fog, mono = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TimeKind.entries.forEach { kind ->
+                OrbitAction(kind.label, { timeKind = kind.name }, Modifier.weight(1f), selected = timeKind == kind.name, enabled = !busy)
+            }
+        }
+        DriftText(
+            when (TimeKind.valueOf(timeKind)) {
+                TimeKind.PLAN -> "计划：大约在那个时刻要做，过了也不算数。"
+                TimeKind.DEADLINE -> "截止：那个时刻之前必须完成，过了就算逾期。"
+                TimeKind.APPOINTMENT -> "约会：必须到场的时刻，过了就算逾期。"
+            },
+            size = 12,
+            color = Fog,
+        )
+
+        DriftText("04 / 引力强度 · 优先级", size = 12, color = Fog, mono = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Priority.entries.forEach { value ->
                 OrbitAction(when (value) { Priority.LOW -> "低"; Priority.NORMAL -> "普通"; Priority.HIGH -> "高" }, { priority = value.name }, Modifier.weight(1f), selected = value.name == priority, enabled = !busy)
@@ -97,10 +143,23 @@ internal fun TaskEditor(
                 OrbitAction(if (initial.isCompleted) "重新开启" else "✓ 已完成", { onComplete(draft()) }, Modifier.weight(1f), enabled = !busy && title.isNotBlank())
                 OrbitAction("移出任务场", { confirmDelete = true }, Modifier.weight(1f), enabled = !busy)
             }
-            DriftText("创建于 ${formatDue(initial.createdAt)}", size = 11, color = Fog)
+            DriftText("创建于 ${formatInstant(initial.createdAt)}", size = 11, color = Fog)
         }
     }
-    if (showDate) TimeOrbit(dueAt, { dueAt = it; showDate = false }, { showDate = false })
+    if (showDate) {
+        TimeOrbit(
+            current = dueAt,
+            currentDay = dueDay,
+            allDay = isAllDay,
+            onChoose = { landing: LandingPoint ->
+                dueAt = landing.dueAt
+                dueDay = landing.dueDay
+                isAllDay = landing.isAllDay
+                showDate = false
+            },
+            onDismiss = { showDate = false },
+        )
+    }
     if (confirmDelete && initial != null) ConfirmChamber("移出任务场？", "将删除「${initial.title}」。删除后可在主界面撤销。", "删除任务", busy, { confirmDelete = false }, { onDelete(initial) })
     if (confirmDiscard) ConfirmChamber("保留这条信号吗？", "还有尚未保存的更改。回到专注舱保存，或丢弃本次修改。", "丢弃修改", busy, { confirmDiscard = false }, onDismiss)
 }

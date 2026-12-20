@@ -10,11 +10,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
+import com.drift.todo.domain.TimeKind
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -201,8 +205,9 @@ class DriftRepositoryTest {
             helper.writableDatabase.version
         }
 
+        // The database is now version 3, so this v1 file has to walk the whole chain.
         val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
-            .addMigrations(DriftDatabase.MIGRATION_1_2)
+            .addMigrations(DriftDatabase.MIGRATION_1_2, DriftDatabase.MIGRATION_2_3)
             .build()
         try {
             val migratedRepo = DriftRepository(migratedDb)
@@ -215,6 +220,11 @@ class DriftRepositoryTest {
             val task = migratedRepo.tasks.first().single()
             assertEquals("t1", task.id)
             assertEquals("旧版任务", task.title)
+            // v2→v3 laid the old task down as an unscheduled plan, not an appointment.
+            assertNull(task.dueAt)
+            assertNull(task.dueDay)
+            assertFalse(task.isAllDay)
+            assertEquals(TimeKind.PLAN, task.timeKind)
 
             migratedRepo.saveCategory(category.copy(latitude = 31.23, longitude = 121.47, locationLabel = "公司"))
             val updatedCategory = migratedRepo.categories.first().single()
@@ -232,6 +242,67 @@ class DriftRepositoryTest {
         symbol = "*",
     )
 
+    @Test
+    fun migration2To3_backfillsTheLocalDayAndKeepsExistingTasks() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration-2-3-${UUID.randomUUID()}.db"
+        val helperConfig = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(2) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `tasks` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`notes` TEXT NOT NULL, `categoryId` TEXT, `priority` TEXT NOT NULL, `dueAt` INTEGER, " +
+                            "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `completedAt` INTEGER, " +
+                            "PRIMARY KEY(`id`), FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_categoryId` ON `tasks` (`categoryId`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_completedAt` ON `tasks` (`completedAt`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_dueAt` ON `tasks` (`dueAt`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_createdAt` ON `tasks` (`createdAt`)")
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `categories` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                            "`normalizedName` TEXT NOT NULL, `color` INTEGER NOT NULL, `symbol` TEXT NOT NULL, " +
+                            "`sortOrder` INTEGER NOT NULL, `latitude` REAL, `longitude` REAL, `locationLabel` TEXT, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                    db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_categories_normalizedName` ON `categories` (`normalizedName`)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `initialization_state` (`id` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                    db.execSQL("INSERT INTO `categories` VALUES ('c1', '工作', '工作', 4286941183, '◈', 0, NULL, NULL, NULL)")
+                    db.execSQL("INSERT INTO `initialization_state` VALUES (1)")
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+
+        val zone = ZoneId.systemDefault()
+        val dueAt = LocalDate.of(2025, 3, 14).atTime(22, 30).atZone(zone).toInstant().toEpochMilli()
+        FrameworkSQLiteOpenHelperFactory().create(helperConfig).use { helper ->
+            helper.writableDatabase.execSQL(
+                "INSERT INTO `tasks` VALUES ('t1', '旧版任务', '备注', 'c1', 'NORMAL', $dueAt, 10, 10, NULL)",
+            )
+        }
+
+        val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
+            .addMigrations(DriftDatabase.MIGRATION_2_3)
+            .build()
+        try {
+            val migratedRepo = DriftRepository(migratedDb)
+            val migrated = migratedRepo.tasks.first().single()
+
+            assertEquals("t1", migrated.id)
+            assertEquals("旧版任务", migrated.title)
+            assertEquals(dueAt, migrated.dueAt)
+            assertEquals(LocalDate.of(2025, 3, 14).toEpochDay(), migrated.dueDay)
+            assertFalse(migrated.isAllDay)
+            assertEquals(TimeKind.PLAN, migrated.timeKind)
+            assertEquals("c1", migrated.categoryId)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
     private fun task(
         id: String,
         title: String,

@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.TaskStatus
+import com.drift.todo.domain.TimeRules
 import com.drift.todo.presentation.DriftViewModel
 import com.drift.todo.ui.field.DriftNebulaField
 import com.drift.todo.ui.field.UncategorizedOrbKey
@@ -330,7 +331,12 @@ fun DriftApp(viewModel: DriftViewModel) {
                     val category = state.categories.firstOrNull { it.id == task.categoryId }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         OrbitAction(task.title, { showStructure = false; selectedId = task.id }, Modifier.fillMaxWidth(), description = "${task.title}，${category?.name ?: "随手记"}，${if (task.isCompleted) "已完成" else "未完成"}，打开详情")
-                        DriftText("${category?.name ?: "随手记"} · ${formatDue(task.dueAt)}", size = 12, color = Fog)
+                        val note = TimeRules.landingNote(task, System.currentTimeMillis())
+                        DriftText(
+                            "${category?.name ?: "随手记"} · ${formatLanding(task)}" + (note?.let { " · $it" } ?: ""),
+                            size = 12,
+                            color = if (note != null) Coral else Fog,
+                        )
                         OrbitAction(if (task.isCompleted) "重新开启" else "标记已完成", { viewModel.complete(task.id, !task.isCompleted) }, enabled = !state.busy)
                     }
                 }
@@ -341,7 +347,7 @@ fun DriftApp(viewModel: DriftViewModel) {
         Chamber("FLIGHT MANUAL / 使用指引", { showHelp = false }) {
             DriftText("把事放轻一点。", size = 28, weight = FontWeight.Light)
             DriftText("○ 首页是飘浮的分类气泡：点开一个分类，就能看到里面的待办。\n\n◈ 点击任务左侧的发光圆环即可直接完成；点击任务名称可编辑备注、分类或可选时间。\n\n✦ 把任务拖进中心「优先焦点」圈可设为高优先，拖出则恢复普通。\n\n⌕ 顶部搜索可直接跨全部分类查找事项；「≡」可随时切换列表视图。\n\n△ 分类可自由新增、改名、换色和删除，删除分类不会删除任务。", color = Fog)
-            DriftText("仅存于本机 · 无账号 · 联网仅用于系统地名解析", size = 12, mono = true, color = Lime)
+            DriftText("任务、分类与定位仅存于本机\n不参与云备份或设备迁移\n无账号 · 联网仅用于系统地名解析", size = 12, mono = true, color = Lime)
         }
     }
 }
