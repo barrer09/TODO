@@ -11,6 +11,9 @@ internal interface CategoryDao {
     @Query("SELECT * FROM categories ORDER BY sortOrder ASC, name COLLATE NOCASE ASC, id ASC")
     fun observeAll(): Flow<List<CategoryEntity>>
 
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, name COLLATE NOCASE ASC, id ASC")
+    suspend fun getAll(): List<CategoryEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(category: CategoryEntity)
 

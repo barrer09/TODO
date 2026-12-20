@@ -3,7 +3,9 @@ package com.drift.todo.presentation
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.drift.todo.data.DriftBackup
 import com.drift.todo.data.DriftRepository
+import com.drift.todo.data.ImportReport
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.CategoryMatch
 import com.drift.todo.domain.DuplicateCategoryNameException
@@ -210,6 +212,14 @@ class DriftViewModel @Inject constructor(
             else it.copy(message = "这件任务已不在回收站", error = true)
         }
     }
+
+    /** Reads the whole library for an export; serialized with edits so tasks and categories agree. */
+    suspend fun exportBackup(includeLocations: Boolean): DriftBackup =
+        mutationMutex.withLock { repository.exportBackup(includeLocations) }
+
+    /** Merges a decoded backup into the local library and returns what happened to each entry. */
+    suspend fun importBackup(backup: DriftBackup): ImportReport =
+        mutationMutex.withLock { repository.importBackup(backup) }
 
     fun saveCategory(category: Category, onSuccess: () -> Unit) {
         markLaunchNavigationHandled()

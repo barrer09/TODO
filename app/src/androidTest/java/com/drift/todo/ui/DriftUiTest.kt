@@ -2,7 +2,10 @@ package com.drift.todo.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -18,6 +21,7 @@ import com.drift.todo.domain.LandingPoint
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeRules
+import com.drift.todo.ui.app.BackupChamber
 import com.drift.todo.ui.app.CategoryStudio
 import com.drift.todo.ui.app.TaskEditor
 import com.drift.todo.ui.app.TimeOrbit
@@ -177,10 +181,7 @@ class DriftUiTest {
                 performTextClearance()
                 performTextInput("09:45")
             }
-        compose.onNodeWithText("确定时间落点 ↗").apply {
-            performScrollTo()
-            performClick()
-        }
+        clickWhenEnabled("确定时间落点 ↗")
 
         val expected = LocalDate.of(2025, 4, 17).atTime(LocalTime.of(9, 45))
             .atZone(zone).toInstant().toEpochMilli()
@@ -264,6 +265,9 @@ class DriftUiTest {
             performTextClearance()
             performTextInput("完成前修改的备注")
         }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodes(hasContentDescription("✓ 已完成") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithContentDescription("✓ 已完成").apply {
             performScrollTo()
             performClick()
@@ -302,10 +306,7 @@ class DriftUiTest {
         compose.onNodeWithContentDescription("这一刻，想做什么？").performTextInput("尚未保存的草稿")
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithContentDescription("这一刻，想做什么？").assertTextEquals("尚未保存的草稿")
-        compose.onNodeWithText("放入任务场 ↗").apply {
-            performScrollTo()
-            performClick()
-        }
+        clickWhenEnabled("放入任务场 ↗")
 
         compose.runOnIdle { assertEquals("尚未保存的草稿", saved?.title) }
     }
@@ -353,10 +354,7 @@ class DriftUiTest {
             performScrollTo()
             performClick()
         }
-        compose.onNodeWithText("保存领域").apply {
-            performScrollTo()
-            performClick()
-        }
+        clickWhenEnabled("保存领域")
 
         compose.runOnIdle { assertNull(saved) }
         compose.onNodeWithText("请输入有效坐标（纬度 -90~90，经度 -180~180）").apply {
@@ -411,10 +409,7 @@ class DriftUiTest {
             performScrollTo()
             performTextClearance()
         }
-        compose.onNodeWithText("保存领域").apply {
-            performScrollTo()
-            performClick()
-        }
+        clickWhenEnabled("保存领域")
 
         compose.runOnIdle {
             assertNotNull(saved)
@@ -441,10 +436,7 @@ class DriftUiTest {
             performTextClearance()
             performTextInput("9：05")
         }
-        compose.onNodeWithText("确定时间落点 ↗").apply {
-            performScrollTo()
-            performClick()
-        }
+        clickWhenEnabled("确定时间落点 ↗")
 
         val expected = LocalDate.of(2025, 3, 15).atTime(LocalTime.of(9, 5))
             .atZone(zone).toInstant().toEpochMilli()
@@ -480,14 +472,8 @@ class DriftUiTest {
             performScrollTo()
             performClick()
         }
-        compose.onNodeWithText("确定时间落点 ↗").apply {
-            performScrollTo()
-            performClick()
-        }
-        compose.onNodeWithText("放入任务场 ↗").apply {
-            performScrollTo()
-            performClick()
-        }
+        clickWhenEnabled("确定时间落点 ↗")
+        clickWhenEnabled("放入任务场 ↗")
 
         compose.runOnIdle {
             val task = saved
@@ -498,5 +484,61 @@ class DriftUiTest {
             assertNotNull(task?.dueDay)
             assertTrue(TimeRules.dueLabel(task!!).endsWith("整天"))
         }
+    }
+
+    @Test
+    fun backupChamber_keepsLocationsOffByDefaultAndSendsTheChoiceToTheExporter() {
+        var exported: Boolean? = null
+        var imported = 0
+        compose.setContent {
+            DriftTheme {
+                BackupChamber(
+                    taskCount = 3,
+                    categoryCount = 2,
+                    busy = false,
+                    status = null,
+                    statusIsError = false,
+                    onExport = { exported = it },
+                    onImport = { imported++ },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("CARGO HOLD / 备份与迁移").assertIsDisplayed()
+        compose.onNodeWithText("现在有 3 件任务、2 个分类。回收站里的任务不进备份。").assertIsDisplayed()
+        compose.onNodeWithContentDescription("包含分类坐标").assertIsOff()
+
+        compose.onNodeWithContentDescription("导出为 JSON 文件").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(false, exported) }
+
+        compose.onNodeWithContentDescription("包含分类坐标").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("包含分类坐标").assertIsOn()
+        compose.onNodeWithContentDescription("导出为 JSON 文件").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(true, exported) }
+
+        compose.onNodeWithContentDescription("从 JSON 文件导入").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, imported) }
+    }
+
+    @Test
+    fun backupChamber_showsTheImportReportTextAsItWasGiven() {
+        compose.setContent {
+            DriftTheme {
+                BackupChamber(
+                    taskCount = 1,
+                    categoryCount = 1,
+                    busy = false,
+                    status = "导入完成：任务新增 0 件、更新 0 件、跳过 1 件；分类新增 0 个、更新 0 个、沿用同名 0 个。 跳过的任务：旧任务",
+                    statusIsError = false,
+                    onExport = {},
+                    onImport = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("导入完成：任务新增 0 件、更新 0 件、跳过 1 件；分类新增 0 个、更新 0 个、沿用同名 0 个。 跳过的任务：旧任务")
+            .assertIsDisplayed()
     }
 }

@@ -270,6 +270,11 @@ class DriftAppFlowTest {
     }
 
     private fun clickScrollable(description: String) {
+        // A save button can still be exiting its text-input state for a moment; wait for it
+        // to be enabled before clicking, otherwise the click is silently swallowed.
+        compose.waitUntil(timeoutMillis = TimeoutMillis) {
+            compose.onAllNodes(hasContentDescription(description) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithContentDescription(description).apply {
             performScrollTo()
             performClick()

@@ -1,6 +1,8 @@
 package com.drift.todo.ui.app
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,12 +44,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.drift.todo.data.BackupFormatException
+import com.drift.todo.data.DriftBackupCodec
 import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.TaskStatus
 import com.drift.todo.presentation.DriftViewModel
 import com.drift.todo.ui.field.DriftNebulaField
 import com.drift.todo.ui.field.UncategorizedOrbKey
 import com.drift.todo.ui.semantics.DriftPreferences
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 fun DriftApp(viewModel: DriftViewModel) {
@@ -61,13 +70,72 @@ fun DriftApp(viewModel: DriftViewModel) {
     var showStructure by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
     var showTrash by rememberSaveable { mutableStateOf(false) }
+    var showBackup by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val preferences = remember(context) { DriftPreferences(context) }
     var reduceMotion by rememberSaveable { mutableStateOf(preferences.reduceMotion) }
 
+    // Backup state belongs to this screen, not to the saved library. The file pickers return
+    // through ActivityResult; the write happens here, after the user chose the destination.
+    val backupScope = rememberCoroutineScope()
+    var backupBusy by remember { mutableStateOf(false) }
+    var backupStatus by remember { mutableStateOf<String?>(null) }
+    var backupFailed by remember { mutableStateOf(false) }
+    var exportIncludesLocations by remember { mutableStateOf(false) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val includeLocations = exportIncludesLocations
+            backupScope.launch {
+                backupBusy = true
+                backupFailed = false
+                backupStatus = "正在导出…"
+                try {
+                    val backup = viewModel.exportBackup(includeLocations)
+                    writeBackupDocument(context.contentResolver, uri, DriftBackupCodec.encode(backup))
+                    backupStatus = "已导出 ${backup.tasks.size} 件任务、${backup.categories.size} 个分类。"
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    backupFailed = true
+                    backupStatus = "导出失败：${error.message ?: "无法写入这个文件。"}"
+                } finally {
+                    backupBusy = false
+                }
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            backupScope.launch {
+                backupBusy = true
+                backupFailed = false
+                backupStatus = "正在读取文件…"
+                try {
+                    val text = readBackupDocument(context.contentResolver, uri)
+                    val backup = DriftBackupCodec.decode(text)
+                    backupStatus = viewModel.importBackup(backup).summary()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: BackupFormatException) {
+                    backupFailed = true
+                    backupStatus = "无法导入：${error.message}"
+                } catch (_: Exception) {
+                    backupFailed = true
+                    backupStatus = "导入失败，数据未更改。"
+                } finally {
+                    backupBusy = false
+                }
+            }
+        }
+    }
+
     val activeCategory = state.categories.firstOrNull { it.id == activeOrbKey }
     val selected = state.allTasks.firstOrNull { it.id == selectedId }
-    val modalOpen = creating || selected != null || showCategories || showStructure || showHelp || showTrash
+    val modalOpen = creating || selected != null || showCategories || showStructure || showHelp || showTrash || showBackup
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -396,8 +464,42 @@ fun DriftApp(viewModel: DriftViewModel) {
                     Box(Modifier.size(20.dp).clip(CircleShape).background(if (reduceMotion) Color(0xFF050914) else Fog))
                 }
             }
-            DriftText("任务、分类与定位仅存于本机\n不参与云备份或设备迁移\n无账号 · 联网仅用于系统地名解析", size = 12, mono = true, color = Lime)
+            OrbitAction(
+                label = "备份与迁移…",
+                onClick = { showHelp = false; showBackup = true },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.busy,
+                description = "打开备份与迁移",
+            )
+            DriftText(
+                "任务、分类与定位默认只在这台设备上\n不参与云备份或设备迁移 · 无账号\n联网仅用于系统地名解析\n备份与迁移只由你发起，导出的是明文 JSON",
+                size = 12,
+                mono = true,
+                color = Lime,
+            )
         }
+    }
+    if (showBackup) {
+        BackupChamber(
+            taskCount = state.allTasks.size,
+            categoryCount = state.categories.size,
+            busy = backupBusy || state.busy,
+            status = backupStatus,
+            statusIsError = backupFailed,
+            onExport = { includeLocations ->
+                exportIncludesLocations = includeLocations
+                val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+                exportLauncher.launch("drift-backup-$stamp.json")
+            },
+            onImport = { importLauncher.launch(arrayOf("*/*")) },
+            onDismiss = {
+                if (!backupBusy) {
+                    showBackup = false
+                    backupStatus = null
+                    backupFailed = false
+                }
+            },
+        )
     }
 }
 

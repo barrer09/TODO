@@ -11,6 +11,9 @@ internal interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY updatedAt DESC, id ASC")
     fun observeAll(): Flow<List<TaskEntity>>
 
+    @Query("SELECT * FROM tasks ORDER BY updatedAt DESC, id ASC")
+    suspend fun getAll(): List<TaskEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(task: TaskEntity)
 

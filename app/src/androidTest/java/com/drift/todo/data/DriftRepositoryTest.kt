@@ -463,6 +463,239 @@ class DriftRepositoryTest {
         }
     }
 
+    @Test
+    fun exportThenImportIntoAnEmptyLibrary_restoresEveryField() = runTest {
+        val zone = ZoneId.systemDefault()
+        val day = LocalDate.of(2025, 3, 14).toEpochDay()
+        val instant = LocalDate.of(2025, 3, 14).atTime(18, 30).atZone(zone).toInstant().toEpochMilli()
+        repository.saveCategory(
+            Category(
+                id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈", sortOrder = 0,
+                latitude = 31.2304, longitude = 121.4737, locationLabel = "上海市黄浦区",
+            ),
+        )
+        repository.saveCategory(Category(id = "life", name = "生活", color = 0xFFFF987CL, symbol = "○", sortOrder = 1))
+        repository.saveTask(
+            TaskItem(
+                id = "weekly", title = "写周报", notes = "带着会议本", categoryId = "work",
+                priority = Priority.HIGH, dueAt = instant, createdAt = 10, updatedAt = 20,
+                completedAt = 30, dueDay = day, isAllDay = false, timeKind = TimeKind.DEADLINE,
+            ),
+        )
+        repository.saveTask(
+            TaskItem(
+                id = "checkup", title = "体检", categoryId = "life", createdAt = 40, updatedAt = 50,
+                dueDay = day + 1, isAllDay = true, timeKind = TimeKind.APPOINTMENT,
+            ),
+        )
+        repository.saveTask(TaskItem(id = "someday", title = "整理书架", createdAt = 60, updatedAt = 70))
+
+        val backup = repository.exportBackup(includeLocations = true, now = 999)
+
+        val freshDb = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext<Context>(), DriftDatabase::class.java,
+        ).build()
+        try {
+            val fresh = DriftRepository(freshDb)
+            val report = fresh.importBackup(backup)
+
+            assertEquals(repository.categories.first().toSet(), fresh.categories.first().toSet())
+            assertEquals(repository.tasks.first().toSet(), fresh.tasks.first().toSet())
+            assertEquals(3, fresh.tasks.first().size)
+            assertEquals(2, fresh.categories.first().size)
+            assertEquals(2, report.categoriesAdded)
+            assertEquals(3, report.tasksAdded)
+            assertEquals(0, report.tasksUpdated)
+            assertEquals(0, report.tasksSkipped)
+            assertTrue(report.skippedTaskTitles.isEmpty())
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
+    fun exportingWithoutLocations_omitsThemFromTheSnapshotButNotFromTheDatabase() = runTest {
+        repository.saveCategory(
+            Category(
+                id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈",
+                latitude = 31.2304, longitude = 121.4737, locationLabel = "上海市黄浦区",
+            ),
+        )
+        repository.saveTask(TaskItem(id = "t", title = "封信", categoryId = "work", createdAt = 1, updatedAt = 1))
+
+        val backup = repository.exportBackup(includeLocations = false)
+
+        assertFalse(backup.includeLocations)
+        val exported = backup.categories.single()
+        assertNull(exported.latitude)
+        assertNull(exported.longitude)
+        assertNull(exported.locationLabel)
+        assertEquals(1, backup.tasks.size)
+        assertEquals(31.2304, repository.categories.first().single().latitude!!, 0.0)
+        assertEquals("上海市黄浦区", repository.categories.first().single().locationLabel)
+    }
+
+    @Test
+    fun importingABackupThatLeftLocationsOut_keepsWhatTheDeviceAlreadyHas() = runTest {
+        repository.saveCategory(
+            Category(
+                id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈",
+                latitude = 31.2304, longitude = 121.4737, locationLabel = "上海市黄浦区",
+            ),
+        )
+        repository.saveTask(TaskItem(id = "t", title = "封信", categoryId = "work", createdAt = 1, updatedAt = 1))
+
+        val report = repository.importBackup(repository.exportBackup(includeLocations = false))
+
+        val category = repository.categories.first().single()
+        assertEquals(31.2304, category.latitude!!, 0.0)
+        assertEquals(121.4737, category.longitude!!, 0.0)
+        assertEquals("上海市黄浦区", category.locationLabel)
+        assertEquals(1, report.categoriesUpdated)
+        assertEquals(0, report.tasksUpdated)
+        assertEquals(1, report.tasksSkipped)
+    }
+
+    @Test
+    fun importingABackupWithLocations_usesItsCoordinates() = runTest {
+        repository.saveCategory(
+            Category(
+                id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈",
+                latitude = 31.2304, longitude = 121.4737, locationLabel = "上海市黄浦区",
+            ),
+        )
+        val backup = repository.exportBackup(includeLocations = true).let { snapshot ->
+            snapshot.copy(
+                categories = snapshot.categories.map {
+                    it.copy(latitude = 39.9042, longitude = 116.4074, locationLabel = "北京市")
+                },
+            )
+        }
+
+        repository.importBackup(backup)
+
+        val category = repository.categories.first().single()
+        assertEquals(39.9042, category.latitude!!, 0.0)
+        assertEquals("北京市", category.locationLabel)
+    }
+
+    @Test
+    fun newerCopyWinsForTheSameTitleUnderADifferentId_andTheOlderIsReportedSkipped() = runTest {
+        repository.saveTask(TaskItem(id = "local-1", title = "写周报", notes = "旧", createdAt = 10, updatedAt = 200))
+        val backup = DriftBackup(
+            exportedAt = 1,
+            includeLocations = true,
+            categories = emptyList(),
+            tasks = listOf(
+                TaskItem(id = "remote-old", title = "写周报", notes = "更旧", createdAt = 5, updatedAt = 100),
+                TaskItem(id = "remote-new", title = "写周报", notes = "更新", createdAt = 5, updatedAt = 300),
+            ),
+        )
+
+        val report = repository.importBackup(backup)
+
+        val tasks = repository.tasks.first()
+        assertEquals(1, tasks.size)
+        assertEquals("local-1", tasks.single().id)
+        assertEquals("更新", tasks.single().notes)
+        assertEquals(300, tasks.single().updatedAt)
+        assertEquals(1, report.tasksUpdated)
+        assertEquals(1, report.tasksSkipped)
+        assertEquals(listOf("写周报"), report.skippedTaskTitles)
+    }
+
+    @Test
+    fun sameIdOlderCopyDoesNotOverwrite_andNewerCopyDoes() = runTest {
+        repository.saveTask(TaskItem(id = "t1", title = "本地", notes = "本地内容", createdAt = 1, updatedAt = 500))
+
+        val older = repository.importBackup(
+            DriftBackup(
+                1, true, emptyList(),
+                listOf(TaskItem(id = "t1", title = "远端", notes = "远端内容", createdAt = 1, updatedAt = 400)),
+            ),
+        )
+        assertEquals("本地", repository.tasks.first().single().title)
+        assertEquals(1, older.tasksSkipped)
+        assertEquals(listOf("远端"), older.skippedTaskTitles)
+
+        val newer = repository.importBackup(
+            DriftBackup(
+                1, true, emptyList(),
+                listOf(TaskItem(id = "t1", title = "更新的标题", notes = "更新的内容", createdAt = 1, updatedAt = 600)),
+            ),
+        )
+        assertEquals("更新的标题", repository.tasks.first().single().title)
+        assertEquals(1, newer.tasksUpdated)
+        assertEquals(0, newer.tasksSkipped)
+    }
+
+    @Test
+    fun categoryWithTheSameNameButAnotherIdIsLinkedInsteadOfDuplicated() = runTest {
+        repository.saveCategory(Category(id = "local-work", name = " 工作 ", color = 0xFF8587FFL, symbol = "◈"))
+        val backup = DriftBackup(
+            exportedAt = 1,
+            includeLocations = false,
+            categories = listOf(Category(id = "remote-work", name = "工作", color = 0xFF000000, symbol = "△")),
+            tasks = listOf(
+                TaskItem(id = "t", title = "排序", categoryId = "remote-work", createdAt = 1, updatedAt = 1),
+            ),
+        )
+
+        val report = repository.importBackup(backup)
+
+        val category = repository.categories.first().single()
+        assertEquals("local-work", category.id)
+        assertEquals(0xFF8587FFL, category.color)
+        assertEquals("local-work", repository.tasks.first().single().categoryId)
+        assertEquals(1, report.categoriesLinked)
+        assertEquals(0, report.categoriesAdded)
+        assertEquals(0, report.categoriesUpdated)
+    }
+
+    @Test
+    fun importedTaskWhoseCategoryIsNotInTheBackup_landsInUncategorised() = runTest {
+        repository.importBackup(
+            DriftBackup(
+                1, true, emptyList(),
+                listOf(TaskItem(id = "t", title = "找不到领域", categoryId = "ghost", createdAt = 1, updatedAt = 1)),
+            ),
+        )
+
+        val task = repository.tasks.first().single()
+        assertEquals("找不到领域", task.title)
+        assertNull(task.categoryId)
+        assertTrue(repository.categories.first().isEmpty())
+    }
+
+    @Test
+    fun importingTheSameBackupTwice_skipsEveryTaskTheSecondTime() = runTest {
+        repository.saveCategory(Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈"))
+        repository.saveTask(TaskItem(id = "a", title = "甲", categoryId = "work", createdAt = 1, updatedAt = 10))
+        repository.saveTask(TaskItem(id = "b", title = "乙", createdAt = 2, updatedAt = 20))
+        val backup = repository.exportBackup(includeLocations = true)
+        val before = repository.tasks.first()
+
+        val second = repository.importBackup(backup)
+
+        assertEquals(before.toSet(), repository.tasks.first().toSet())
+        assertEquals(0, second.tasksAdded)
+        assertEquals(0, second.tasksUpdated)
+        assertEquals(2, second.tasksSkipped)
+        assertEquals(setOf("甲", "乙"), second.skippedTaskTitles.toSet())
+    }
+
+    @Test
+    fun exportNeverIncludesWhatIsWaitingInTheTrash() = runTest {
+        repository.saveTask(task(id = "gone", title = "旧任务"))
+        repository.deleteTask(id = "gone")
+
+        val backup = repository.exportBackup(includeLocations = false, now = 5)
+
+        assertTrue(backup.tasks.isEmpty())
+        assertFalse(backup.tasks.any { it.title == "旧任务" })
+        assertEquals(1, repository.trash.first().size)
+    }
+
     private fun task(
         id: String,
         title: String,

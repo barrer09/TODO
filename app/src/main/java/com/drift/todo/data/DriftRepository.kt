@@ -9,6 +9,7 @@ import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TaskRules
 import com.drift.todo.domain.TimeRules
 import com.drift.todo.domain.TrashedTask
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -175,6 +176,181 @@ class DriftRepository(private val db: DriftDatabase) {
             db.categoryDao().deleteById(id)
         }
     }
+
+    /** Reads the whole library in one transaction: a backup never sees a half-applied change. */
+    suspend fun exportBackup(
+        includeLocations: Boolean,
+        now: Long = System.currentTimeMillis(),
+    ): DriftBackup = db.withTransaction {
+        DriftBackup(
+            exportedAt = now,
+            includeLocations = includeLocations,
+            categories = db.categoryDao().getAll().map(CategoryEntity::toDomain).map { category ->
+                // The snapshot itself drops locations when they were not asked for, so no
+                // later encoder can leak them by accident.
+                if (includeLocations) category else category.copy(latitude = null, longitude = null, locationLabel = null)
+            },
+            tasks = db.taskDao().getAll().map(TaskEntity::toDomain),
+        )
+    }
+
+    /**
+     * Merges a backup into the local library. Nothing local is deleted.
+     *
+     * - Categories match by id first. Same id → updated (coordinates are kept unless the
+     *   backup carried them). A new id with an existing name is linked to that local category.
+     * - Tasks match by id first, then by title. Between two copies of the same task the one
+     *   with the larger `updatedAt` wins; the other is counted as skipped and named in the
+     *   report. A timestamp tie is a skip too, which makes importing the same file twice safe.
+     */
+    suspend fun importBackup(backup: DriftBackup): ImportReport = db.withTransaction {
+        var categoriesAdded = 0
+        var categoriesUpdated = 0
+        var categoriesLinked = 0
+
+        // incoming category id → local category id
+        val categoryIdMap = HashMap<String, String>()
+        val localCategories = db.categoryDao().getAll().associateBy { it.id }
+        val idByName = HashMap<String, String>()
+        localCategories.values.forEach { idByName[it.normalizedName] = it.id }
+
+        for (incoming in backup.categories) {
+            val normalizedName = incoming.name.trim().lowercase(Locale.ROOT)
+            val sameNameId = idByName[normalizedName]
+            val local = localCategories[incoming.id]
+            when {
+                local != null && sameNameId != null && sameNameId != incoming.id -> {
+                    // Another local category already owns this name. Point the incoming tasks
+                    // at it instead of breaking the unique name.
+                    categoryIdMap[incoming.id] = sameNameId
+                    categoriesLinked++
+                }
+                local != null -> {
+                    val merged = if (backup.includeLocations) {
+                        incoming
+                    } else {
+                        // This export left locations out on purpose; keep what is already here.
+                        incoming.copy(
+                            latitude = local.latitude,
+                            longitude = local.longitude,
+                            locationLabel = local.locationLabel,
+                        )
+                    }
+                    db.categoryDao().update(
+                        id = local.id,
+                        name = merged.name,
+                        normalizedName = normalizedName,
+                        color = merged.color,
+                        symbol = merged.symbol,
+                        sortOrder = merged.sortOrder,
+                        latitude = merged.latitude,
+                        longitude = merged.longitude,
+                        locationLabel = merged.locationLabel,
+                    )
+                    categoryIdMap[incoming.id] = local.id
+                    idByName[normalizedName] = local.id
+                    categoriesUpdated++
+                }
+                sameNameId != null -> {
+                    categoryIdMap[incoming.id] = sameNameId
+                    categoriesLinked++
+                }
+                else -> {
+                    db.categoryDao().insert(incoming.toEntity())
+                    categoryIdMap[incoming.id] = incoming.id
+                    idByName[normalizedName] = incoming.id
+                    categoriesAdded++
+                }
+            }
+        }
+
+        var tasksAdded = 0
+        var tasksUpdated = 0
+        var tasksSkipped = 0
+        val skippedTaskTitles = mutableListOf<String>()
+
+        val tasksById = db.taskDao().getAll().associateBy { it.id }.toMutableMap()
+        val newestByTitle = HashMap<String, TaskEntity>()
+        tasksById.values.sortedByDescending { it.updatedAt }.forEach { task ->
+            newestByTitle.putIfAbsent(titleKey(task.title), task)
+        }
+        fun note(task: TaskEntity) {
+            val key = titleKey(task.title)
+            val current = newestByTitle[key]
+            if (current == null || task.updatedAt > current.updatedAt) newestByTitle[key] = task
+        }
+
+        for (incoming in backup.tasks) {
+            val mappedCategory = incoming.categoryId?.let { id ->
+                categoryIdMap[id] ?: id.takeIf { db.categoryDao().existsById(it) }
+            }
+            val ready = TimeRules.normalize(incoming.copy(categoryId = mappedCategory))
+            val sameId = tasksById[ready.id]
+            if (sameId != null) {
+                if (ready.updatedAt > sameId.updatedAt) {
+                    writeTask(ready, sameId.id)
+                    val stored = ready.toEntity().copy(id = sameId.id)
+                    tasksById[sameId.id] = stored
+                    note(stored)
+                    tasksUpdated++
+                } else {
+                    tasksSkipped++
+                    skippedTaskTitles += ready.title
+                }
+                continue
+            }
+
+            val sameTitle = newestByTitle[titleKey(ready.title)]
+            if (sameTitle != null && sameTitle.id != ready.id) {
+                if (ready.updatedAt > sameTitle.updatedAt) {
+                    // The local task keeps its id; the newer copy brings the content.
+                    writeTask(ready, sameTitle.id)
+                    val stored = ready.toEntity().copy(id = sameTitle.id)
+                    tasksById[sameTitle.id] = stored
+                    note(stored)
+                    tasksUpdated++
+                } else {
+                    tasksSkipped++
+                    skippedTaskTitles += ready.title
+                }
+                continue
+            }
+
+            db.taskDao().insert(ready.toEntity())
+            val stored = ready.toEntity()
+            tasksById[stored.id] = stored
+            note(stored)
+            tasksAdded++
+        }
+
+        ImportReport(
+            categoriesAdded = categoriesAdded,
+            categoriesUpdated = categoriesUpdated,
+            categoriesLinked = categoriesLinked,
+            tasksAdded = tasksAdded,
+            tasksUpdated = tasksUpdated,
+            tasksSkipped = tasksSkipped,
+            skippedTaskTitles = skippedTaskTitles,
+        )
+    }
+
+    private fun titleKey(title: String): String = title.trim().lowercase(Locale.ROOT)
+
+    private suspend fun writeTask(task: TaskItem, id: String): Boolean =
+        db.taskDao().update(
+            id = id,
+            title = task.title,
+            notes = task.notes,
+            categoryId = task.categoryId,
+            priority = task.priority,
+            dueAt = task.dueAt,
+            createdAt = task.createdAt,
+            updatedAt = task.updatedAt,
+            completedAt = task.completedAt,
+            dueDay = task.dueDay,
+            isAllDay = task.isAllDay,
+            timeKind = task.timeKind,
+        ) > 0
 
     private companion object {
         val DEFAULT_WORK = Category(
