@@ -49,6 +49,8 @@ internal data class DeletedTaskEntity(
     val isAllDay: Boolean,
     @ColumnInfo(defaultValue = "'PLAN'")
     val timeKind: TimeKind,
+    @ColumnInfo(defaultValue = "0")
+    val isFog: Boolean,
     /** Epoch milliseconds at which the task was moved out of the field. */
     val deletedAt: Long,
 )
@@ -66,6 +68,7 @@ internal fun DeletedTaskEntity.toDomain(): TaskItem = TaskItem(
     dueDay = dueDay,
     isAllDay = isAllDay,
     timeKind = timeKind,
+    isFog = isFog,
 )
 
 internal fun DeletedTaskEntity.toTrashedTask(): TrashedTask = TrashedTask(task = toDomain(), deletedAt = deletedAt)
@@ -83,5 +86,6 @@ internal fun TaskEntity.toDeletedTask(deletedAt: Long): DeletedTaskEntity = Dele
     dueDay = dueDay,
     isAllDay = isAllDay,
     timeKind = timeKind,
+    isFog = isFog,
     deletedAt = deletedAt,
 )

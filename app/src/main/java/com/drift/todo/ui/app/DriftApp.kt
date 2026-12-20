@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drift.todo.data.BackupFormatException
 import com.drift.todo.data.DriftBackupCodec
 import com.drift.todo.domain.LocationRules
+import com.drift.todo.domain.FogRules
 import com.drift.todo.domain.TaskStatus
 import com.drift.todo.presentation.DriftViewModel
 import com.drift.todo.ui.field.DriftNebulaField
@@ -314,6 +315,7 @@ fun DriftApp(viewModel: DriftViewModel) {
                     onTaskClick = { selectedId = it },
                     onToggleComplete = { id, completed -> viewModel.complete(id, completed) },
                     onSetPriority = viewModel::setPriority,
+                    onSetFog = viewModel::setFog,
                     modifier = Modifier.fillMaxSize(),
                     animateMotion = !modalOpen && !reduceMotion,
                 )
@@ -414,6 +416,7 @@ fun DriftApp(viewModel: DriftViewModel) {
             onTaskClick = { showStructure = false; selectedId = it },
             onToggleComplete = { id, completed -> viewModel.complete(id, completed) },
             onSetPriority = viewModel::setPriority,
+            onSetFog = viewModel::setFog,
             onDismiss = { showStructure = false },
         )
     }
@@ -429,7 +432,7 @@ fun DriftApp(viewModel: DriftViewModel) {
     if (showHelp) {
         Chamber("FLIGHT MANUAL / 使用指引", { showHelp = false }) {
             DriftText("把事放轻一点。", size = 28, weight = FontWeight.Light)
-            DriftText("○ 首页是飘浮的分类气泡：点开一个分类，就能看到里面的待办。\n\n◈ 点击任务左侧的发光圆环即可直接完成；点击任务名称可编辑备注、分类或可选时间。\n\n✦ 把任务拖进中心「优先焦点」圈可设为高优先，拖出则恢复普通。\n\n⌕ 顶部搜索可直接跨全部分类查找事项；「≡」可随时切换列表视图。\n\n△ 分类可自由新增、改名、换色和删除，删除分类不会删除任务。\n\n⟲ 删除的任务先进入回收站，保留 30 天，可随时找回。", color = Fog)
+            DriftText("○ 首页是飘浮的分类气泡：点开一个分类，就能看到里面的待办。\n\n◈ 点击任务左侧的发光圆环即可直接完成；点击任务名称可编辑备注、分类或可选时间。\n\n✦ 把任务拖进中心「优先焦点」圈可设为高优先，拖出则恢复普通。\n\n⌕ 顶部搜索可直接跨全部分类查找事项；「≡」可随时切换列表视图。\n\n△ 分类可自由新增、改名、换色和删除，删除分类不会删除任务。\n\n⟲ 删除的任务先进入回收站，保留 30 天，可随时找回。\n\n◌ 还没想好什么时候做的事可以放进雾里：不排在前面、不催、不占高亮。没有时间落点又 ${FogRules.QUIET_DAYS} 天没动过的待办会自动沉进雾里，随时可以从雾里转正。", color = Fog)
             Row(
                 Modifier
                     .fillMaxWidth()

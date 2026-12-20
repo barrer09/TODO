@@ -32,13 +32,16 @@ class DriftSemanticsTest {
 
     private val work = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈", sortOrder = 0)
 
+    // Fresh tasks: only the fog keeps tasks that nobody has touched for a long time.
+    private val now = System.currentTimeMillis()
+
     private fun stateOf(task: TaskItem) = "工作，${if (task.isCompleted) "已完成" else "未完成"}，普通优先级，还未安排时间"
 
     @Test
     fun categoryOrbSpeaksItsCountsAndKeepsTheOpenLabel() {
         val tasks = listOf(
-            TaskItem(id = "t1", title = "复盘", categoryId = work.id, priority = Priority.HIGH, createdAt = 1L, updatedAt = 1L),
-            TaskItem(id = "t2", title = "周报", categoryId = work.id, priority = Priority.NORMAL, createdAt = 2L, updatedAt = 2L),
+            TaskItem(id = "t1", title = "复盘", categoryId = work.id, priority = Priority.HIGH, createdAt = now, updatedAt = now),
+            TaskItem(id = "t2", title = "周报", categoryId = work.id, priority = Priority.NORMAL, createdAt = now + 1, updatedAt = now + 1),
         )
         compose.setContent {
             DriftTheme {
@@ -63,7 +66,7 @@ class DriftSemanticsTest {
 
     @Test
     fun taskBubbleExposesStateAndCustomActionsWithoutDragging() {
-        val task = TaskItem(id = "t1", title = "写周报", categoryId = work.id, priority = Priority.NORMAL, createdAt = 1L, updatedAt = 1L)
+        val task = TaskItem(id = "t1", title = "写周报", categoryId = work.id, priority = Priority.NORMAL, createdAt = now, updatedAt = now)
         var priority: Priority? = null
         var completed: Boolean? = null
         compose.setContent {
@@ -104,7 +107,7 @@ class DriftSemanticsTest {
 
     @Test
     fun structurePageIsAHeadingLedLinearPathWithTheSameStateAndActions() {
-        val task = TaskItem(id = "t1", title = "写周报", categoryId = work.id, priority = Priority.NORMAL, createdAt = 1L, updatedAt = 1L)
+        val task = TaskItem(id = "t1", title = "写周报", categoryId = work.id, priority = Priority.NORMAL, createdAt = now, updatedAt = now)
         var clicked: String? = null
         var priority: Priority? = null
         var completed: Boolean? = null
@@ -141,5 +144,40 @@ class DriftSemanticsTest {
         checkbox.assertIsOff()
         checkbox.performClick()
         compose.runOnIdle { assertEquals(true, completed) }
+    }
+
+    @Test
+    fun aTaskInTheFog_saysItIsInTheFogAndOffersARevive() {
+        val foggy = TaskItem(
+            id = "t1", title = "还没想好", categoryId = work.id, priority = Priority.NORMAL,
+            createdAt = now, updatedAt = now, isFog = true,
+        )
+        var revived: Boolean? = null
+        compose.setContent {
+            DriftTheme {
+                DriftStructurePage(
+                    tasks = listOf(foggy),
+                    categories = listOf(work),
+                    busy = false,
+                    onTaskClick = {},
+                    onToggleComplete = { _, _ -> },
+                    onSetPriority = { _, _ -> },
+                    onSetFog = { _, fog -> revived = !fog },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        val row = compose.onNodeWithContentDescription("还没想好")
+        row.assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.StateDescription,
+                "工作，未完成，普通优先级，还未安排时间，在雾里",
+            ),
+        )
+        val labels = row.fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions)?.map { it.label }
+        assertEquals(listOf("设为高优先级", "标记为已完成", "从雾里转正"), labels)
+        row.performCustomAccessibilityActionWithLabel("从雾里转正")
+        compose.runOnIdle { assertEquals(true, revived) }
     }
 }

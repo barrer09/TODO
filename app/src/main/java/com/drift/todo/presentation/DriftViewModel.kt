@@ -98,7 +98,7 @@ class DriftViewModel @Inject constructor(
         val launchId = if (op.initialized && !handled) nearest?.category?.id else null
         DriftState(
             allTasks = tasks,
-            tasks = TaskRules.filterTasks(tasks, query),
+            tasks = TaskRules.filterTasks(tasks, query, System.currentTimeMillis()),
             categories = categories,
             query = query,
             currentLocation = location,
@@ -186,6 +186,17 @@ class DriftViewModel @Inject constructor(
 
     fun setPriority(id: String, priority: Priority) = performQuick {
         repository.setPriority(id, priority, System.currentTimeMillis())
+    }
+
+    fun setFog(id: String, fog: Boolean) = performQuick {
+        repository.setFog(id, fog, System.currentTimeMillis())
+        operation.update {
+            it.copy(
+                message = if (fog) "已放进雾里，不催你" else "已从雾里转正",
+                error = false,
+                deletedId = null,
+            )
+        }
     }
 
     fun deleteTask(task: TaskItem, onSuccess: () -> Unit) = perform(onSuccess) {

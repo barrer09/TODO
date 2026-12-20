@@ -35,6 +35,8 @@ data class TaskItem(
     val isAllDay: Boolean = false,
     /** Meaning of the landing point. */
     val timeKind: TimeKind = TimeKind.PLAN,
+    /** True when the user put this task into the fog on purpose; see [FogRules]. */
+    val isFog: Boolean = false,
 ) {
     val isCompleted: Boolean
         get() = completedAt != null

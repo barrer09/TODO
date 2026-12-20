@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.FogRules
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeRules
@@ -99,6 +100,7 @@ private data class OrbSpec(
     val color: Color,
     val count: Int,
     val highCount: Int,
+    val fogCount: Int = 0,
 )
 
 /**
@@ -117,6 +119,7 @@ fun DriftNebulaField(
     onToggleComplete: (String, Boolean) -> Unit,
     onSetPriority: (String, Priority) -> Unit,
     modifier: Modifier = Modifier,
+    onSetFog: ((String, Boolean) -> Unit)? = null,
     animateMotion: Boolean = true,
 ) {
     val density = LocalDensity.current
@@ -145,33 +148,39 @@ fun DriftNebulaField(
         }
     }
 
-    val orbs = remember(categories, tasks) {
-        buildList {
-            categories.forEach { cat ->
-                val catTasks = tasks.filter { it.categoryId == cat.id }
-                add(
-                    OrbSpec(
-                        key = cat.id,
-                        name = cat.name,
-                        symbol = cat.symbol,
-                        color = Color(cat.color.toInt()),
-                        count = catTasks.size,
-                        highCount = catTasks.count { it.priority == Priority.HIGH && !it.isCompleted },
-                    ),
-                )
-            }
-            val uncategorized = tasks.filter { it.categoryId == null }
+    // Fog is lazy: its truth depends on the clock, so it is evaluated afresh, not remembered.
+    val fogNow = System.currentTimeMillis()
+    val orbs = buildList {
+        categories.forEach { cat ->
+            val catTasks = tasks.filter { it.categoryId == cat.id }
             add(
                 OrbSpec(
-                    key = UncategorizedOrbKey,
-                    name = "随手记",
-                    symbol = "◇",
-                    color = Color(0xFF6BC6FF),
-                    count = uncategorized.size,
-                    highCount = uncategorized.count { it.priority == Priority.HIGH && !it.isCompleted },
+                    key = cat.id,
+                    name = cat.name,
+                    symbol = cat.symbol,
+                    color = Color(cat.color.toInt()),
+                    count = catTasks.count { !FogRules.isFoggy(it, fogNow) },
+                    highCount = catTasks.count {
+                        it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow)
+                    },
+                    fogCount = catTasks.count { FogRules.isFoggy(it, fogNow) },
                 ),
             )
         }
+        val uncategorized = tasks.filter { it.categoryId == null }
+        add(
+            OrbSpec(
+                key = UncategorizedOrbKey,
+                name = "随手记",
+                symbol = "◇",
+                color = Color(0xFF6BC6FF),
+                count = uncategorized.count { !FogRules.isFoggy(it, fogNow) },
+                highCount = uncategorized.count {
+                    it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow)
+                },
+                fogCount = uncategorized.count { FogRules.isFoggy(it, fogNow) },
+            ),
+        )
     }
 
     val activeCategoryColor = remember(selectedCategoryKey, categories) {
@@ -236,7 +245,9 @@ fun DriftNebulaField(
                         onDragEnd = { id, pos ->
                             draggingTaskId = null
                             val dragged = visibleTasks.firstOrNull { it.id == id }
-                            if (selectedCategoryKey != null && dragged != null && !dragged.isCompleted) {
+                            if (selectedCategoryKey != null && dragged != null && !dragged.isCompleted &&
+                                !FogRules.isFoggy(dragged, fogNow)
+                            ) {
                                 val inFocus = hypot(pos.x - center.x, pos.y - center.y) <= focusRadiusPx
                                 when {
                                     inFocus -> onSetPriority(id, Priority.HIGH)
@@ -248,6 +259,8 @@ fun DriftNebulaField(
                         onTaskClick = onTaskClick,
                         onToggleComplete = onToggleComplete,
                         onSetPriority = onSetPriority,
+                        onSetFog = onSetFog,
+                        now = fogNow,
                     )
                 }
             }
@@ -408,7 +421,11 @@ private fun CategoryOrbLayer(
                     )
                     .border(2.dp, orb.color.copy(alpha = if (orb.count > 0) 0.95f else 0.55f), CircleShape)
                     .clickable(onClickLabel = DriftSemantics.openOrb(orb.name), role = Role.Button) { onSelectCategory(orb.key) }
-                    .semantics { contentDescription = DriftSemantics.orb(orb.symbol, orb.name, orb.count, orb.highCount) }
+                    .semantics {
+                        contentDescription = DriftSemantics.orb(
+                            orb.symbol, orb.name, orb.count, orb.highCount, orb.fogCount,
+                        )
+                    }
                     .padding(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -416,7 +433,8 @@ private fun CategoryOrbLayer(
                 Text(orb.symbol, color = orb.color, fontSize = 18.sp)
                 Text(orb.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    text = "${orb.count} 件" + if (orb.highCount > 0) " · ${orb.highCount} 优先" else "",
+                    text = "${orb.count} 件" + if (orb.highCount > 0) " · ${orb.highCount} 优先" else "" +
+                        if (orb.fogCount > 0) " · ${orb.fogCount} 雾" else "",
                     color = if (orb.highCount > 0) DriftColors.Lime else Color(0xFFDCE6FF),
                     fontSize = 11.sp,
                     fontWeight = if (orb.highCount > 0) FontWeight.SemiBold else FontWeight.Normal,
@@ -444,6 +462,8 @@ private fun TaskBubbleLayer(
     onTaskClick: (String) -> Unit,
     onToggleComplete: (String, Boolean) -> Unit,
     onSetPriority: (String, Priority) -> Unit,
+    onSetFog: ((String, Boolean) -> Unit)?,
+    now: Long,
 ) {
     val density = LocalDensity.current
     val w = fieldSize.width.toFloat()
@@ -465,13 +485,15 @@ private fun TaskBubbleLayer(
         )
     }
 
-    val highTasks = tasks.filter { it.priority == Priority.HIGH && !it.isCompleted }
-    val otherTasks = tasks.filterNot { it.priority == Priority.HIGH && !it.isCompleted }
+    // A task in the fog never takes the spotlight, even when it is marked high priority.
+    val highTasks = tasks.filter { it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, now) }
+    val otherTasks = tasks.filterNot { it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, now) }
 
     tasks.forEachIndexed { idx, task ->
         val catColor = categories.firstOrNull { it.id == task.categoryId }?.let { Color(it.color.toInt()) }
             ?: Color(0xFF6BC6FF)
-        val isHigh = task.priority == Priority.HIGH && !task.isCompleted
+        val foggy = FogRules.isFoggy(task, now)
+        val isHigh = task.priority == Priority.HIGH && !task.isCompleted && !foggy
         val accent = if (isHigh) DriftColors.Lime else catColor
         val hiIdx = if (isHigh) highTasks.indexOfFirst { it.id == task.id }.coerceAtLeast(0) else -1
         val otherIdx = if (!isHigh || !allowFocusDrag) otherTasks.indexOfFirst { it.id == task.id }.coerceAtLeast(0) else -1
@@ -560,6 +582,7 @@ private fun TaskBubbleLayer(
                     IntOffset((anchor.x - bubbleSize.width / 2f).roundToInt(), (anchor.y - bubbleSize.height / 2f).roundToInt())
                 }
                 .graphicsLayer {
+                    alpha = if (foggy) 0.52f else 1f
                     if (isDragging) {
                         translationX = 0f
                         translationY = 0f
@@ -571,8 +594,8 @@ private fun TaskBubbleLayer(
                 }
                 .widthIn(min = 108.dp, max = 186.dp)
                 .then(
-                    if (allowFocusDrag && !task.isCompleted) {
-                        Modifier.pointerInput(task.id, allowFocusDrag, task.isCompleted) {
+                    if (allowFocusDrag && !task.isCompleted && !foggy) {
+                        Modifier.pointerInput(task.id, allowFocusDrag, task.isCompleted, foggy) {
                             detectDragGestures(
                                 onDragStart = {
                                     customAnchors[task.id] = currentAnchor
@@ -611,17 +634,19 @@ private fun TaskBubbleLayer(
                     .background(Color(0xFF10192D).copy(alpha = 0.90f))
                     .border(
                         1.5.dp,
-                        if (task.isCompleted) Color(0xFF24324F) else accent.copy(alpha = 0.85f),
+                        if (task.isCompleted) Color(0xFF24324F) else if (foggy) Color(0xFF8296B5).copy(alpha = 0.55f) else accent.copy(alpha = 0.85f),
                         RoundedCornerShape(999.dp),
                     )
                     .clickable(onClickLabel = DriftSemantics.openTask(task.title), role = Role.Button) { onTaskClick(task.id) }
                     .semantics(mergeDescendants = false) {
                         contentDescription = task.title
-                        stateDescription = DriftSemantics.taskState(task, categoryName, zone)
+                        stateDescription = DriftSemantics.taskState(task, categoryName, zone, now)
                         customActions = DriftSemantics.taskActions(
                             task = task,
                             onSetCompleted = { onToggleComplete(task.id, it) },
                             onSetPriority = { onSetPriority(task.id, it) },
+                            onSetFog = onSetFog?.let { handler -> { fog: Boolean -> handler(task.id, fog) } },
+                            foggy = foggy,
                         )
                     }
                     .padding(start = 2.dp, end = 14.dp),
@@ -660,7 +685,7 @@ private fun TaskBubbleLayer(
                 }
                 Text(
                     text = task.title.ifBlank { "未命名事项" },
-                    color = if (task.isCompleted) Color(0xFF6E7D9C) else Color(0xFFF4F7FF),
+                    color = if (task.isCompleted) Color(0xFF6E7D9C) else if (foggy) Color(0xFF8296B5) else Color(0xFFF4F7FF),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
@@ -672,6 +697,14 @@ private fun TaskBubbleLayer(
                 Text(
                     "◷ $dueLabel",
                     color = Color(0xFFA9B8D6),
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+            if (foggy) {
+                Text(
+                    "◌ 在雾里",
+                    color = Color(0xFF8296B5),
                     fontSize = 11.sp,
                     modifier = Modifier.padding(top = 3.dp),
                 )

@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.FogRules
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeRules
@@ -53,9 +54,11 @@ internal fun DriftStructurePage(
     onTaskClick: (String) -> Unit,
     onToggleComplete: (String, Boolean) -> Unit,
     onSetPriority: (String, Priority) -> Unit,
+    onSetFog: ((String, Boolean) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val zone = remember { ZoneId.systemDefault() }
+    val now = System.currentTimeMillis()
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -98,6 +101,8 @@ internal fun DriftStructurePage(
                             onTaskClick = onTaskClick,
                             onToggleComplete = onToggleComplete,
                             onSetPriority = onSetPriority,
+                            onSetFog = onSetFog,
+                            now = now,
                         )
                     }
                 }
@@ -115,8 +120,11 @@ private fun StructureTaskRow(
     onTaskClick: (String) -> Unit,
     onToggleComplete: (String, Boolean) -> Unit,
     onSetPriority: (String, Priority) -> Unit,
+    onSetFog: ((String, Boolean) -> Unit)?,
+    now: Long,
 ) {
-    val note = TimeRules.landingNote(task, System.currentTimeMillis(), zone)
+    val foggy = FogRules.isFoggy(task, now)
+    val note = TimeRules.landingNote(task, now, zone)
     Row(
         Modifier
             .fillMaxWidth()
@@ -161,11 +169,13 @@ private fun StructureTaskRow(
                 .clickable(onClickLabel = DriftSemantics.openTask(task.title), role = Role.Button) { onTaskClick(task.id) }
                 .semantics {
                     contentDescription = task.title
-                    stateDescription = DriftSemantics.taskState(task, categoryName, zone)
+                    stateDescription = DriftSemantics.taskState(task, categoryName, zone, now)
                     customActions = DriftSemantics.taskActions(
                         task = task,
                         onSetCompleted = { onToggleComplete(task.id, it) },
                         onSetPriority = { onSetPriority(task.id, it) },
+                        onSetFog = onSetFog?.let { handler -> { fog: Boolean -> handler(task.id, fog) } },
+                        foggy = foggy,
                     )
                 }
                 .padding(vertical = 6.dp),
@@ -174,15 +184,24 @@ private fun StructureTaskRow(
             DriftText(
                 task.title.ifBlank { "未命名事项" },
                 size = 16,
-                color = if (task.isCompleted) Fog else Ink,
+                color = if (task.isCompleted) Fog else if (foggy) Color(0xFF8296B5) else Ink,
                 weight = FontWeight.Medium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             DriftText(
-                "$categoryName · ${DriftSemantics.timing(task, zone)}" + (note?.let { " · $it" } ?: ""),
+                "$categoryName · ${DriftSemantics.timing(task, zone)}" + (note?.let { " · $it" } ?: "") +
+                    if (foggy) " · ◌ 在雾里" else "",
                 size = 12,
                 color = if (note != null) Coral else Fog,
+            )
+        }
+        if (foggy && !task.isCompleted && onSetFog != null) {
+            OrbitAction(
+                "转正",
+                { onSetFog(task.id, false) },
+                enabled = !busy,
+                description = "从雾里转正：${task.title}",
             )
         }
     }

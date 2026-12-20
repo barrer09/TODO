@@ -28,13 +28,16 @@ class DriftNebulaFieldTest {
     @get:Rule
     val compose = createComposeRule()
 
+    // Fresh tasks: the fog only takes tasks nobody has touched for a long time.
+    private val now = System.currentTimeMillis()
+
     @Test
     fun categoryOrbOpensTasksAndGlowingRingCompletesInOneTap() {
         val work = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈", sortOrder = 0)
         val life = Category(id = "life", name = "生活", color = 0xFFFF987CL, symbol = "○", sortOrder = 1)
         val tasks = listOf(
-            TaskItem(id = "t1", title = "整理复盘", categoryId = work.id, priority = Priority.HIGH, createdAt = 1L, updatedAt = 1L),
-            TaskItem(id = "t2", title = "买咖啡豆", categoryId = life.id, priority = Priority.NORMAL, createdAt = 2L, updatedAt = 2L),
+            TaskItem(id = "t1", title = "整理复盘", categoryId = work.id, priority = Priority.HIGH, createdAt = now, updatedAt = now),
+            TaskItem(id = "t2", title = "买咖啡豆", categoryId = life.id, priority = Priority.NORMAL, createdAt = now + 1, updatedAt = now + 1),
         )
 
         var selectedCategoryKey by mutableStateOf<String?>(null)
@@ -80,8 +83,8 @@ class DriftNebulaFieldTest {
             title = "普通事项",
             categoryId = work.id,
             priority = Priority.NORMAL,
-            createdAt = 1L,
-            updatedAt = 1L,
+            createdAt = now,
+            updatedAt = now,
         )
 
         var updatedId: String? = null
@@ -167,8 +170,8 @@ class DriftNebulaFieldTest {
             title = "低优先事项",
             categoryId = work.id,
             priority = Priority.LOW,
-            createdAt = 1L,
-            updatedAt = 1L,
+            createdAt = now,
+            updatedAt = now,
         )
         val priorityUpdates = mutableListOf<Priority>()
 
@@ -204,8 +207,8 @@ class DriftNebulaFieldTest {
             title = "高优先事项",
             categoryId = work.id,
             priority = Priority.HIGH,
-            createdAt = 1L,
-            updatedAt = 1L,
+            createdAt = now,
+            updatedAt = now,
         )
         var updatedPriority: Priority? = null
 
@@ -249,9 +252,9 @@ class DriftNebulaFieldTest {
             title = "已完成事项",
             categoryId = work.id,
             priority = Priority.NORMAL,
-            createdAt = 1L,
-            updatedAt = 1L,
-            completedAt = 2L,
+            createdAt = now,
+            updatedAt = now,
+            completedAt = now + 1,
         )
         val priorityUpdates = mutableListOf<Priority>()
 
@@ -284,6 +287,56 @@ class DriftNebulaFieldTest {
             up()
         }
 
+        compose.runOnIdle { assertEquals(emptyList<Priority>(), priorityUpdates) }
+    }
+
+    @Test
+    fun aTaskInTheFog_isCountedSeparatelyAndDoesNotTakeTheSpotlight() {
+        val work = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈", sortOrder = 0)
+        val fresh = TaskItem(
+            id = "t-fresh",
+            title = "有事要做",
+            categoryId = work.id,
+            priority = Priority.HIGH,
+            createdAt = now,
+            updatedAt = now,
+        )
+        val foggy = TaskItem(
+            id = "t-fog",
+            title = "还没想好",
+            categoryId = work.id,
+            priority = Priority.HIGH,
+            createdAt = now,
+            updatedAt = now,
+            isFog = true,
+        )
+        val priorityUpdates = mutableListOf<Priority>()
+
+        var selectedCategoryKey by mutableStateOf<String?>(null)
+        compose.setContent {
+            DriftTheme {
+                DriftNebulaField(
+                    tasks = listOf(fresh, foggy),
+                    categories = listOf(work),
+                    selectedCategoryKey = selectedCategoryKey,
+                    searchQuery = "",
+                    onSelectCategory = { selectedCategoryKey = it },
+                    onTaskClick = {},
+                    onToggleComplete = { _, _ -> },
+                    onSetPriority = { _, priority -> priorityUpdates += priority },
+                )
+            }
+        }
+
+        // The orb counts only the task that is awake, and says how many are waiting in the fog.
+        compose.onNodeWithContentDescription("◈ 工作，1 件待办，1 件高优先级，1 件在雾里").assertIsDisplayed().performClick()
+
+        // Inside that category the foggy bubble itself speaks, and cannot be dragged into focus.
+        compose.waitForIdle()
+        val fogBubble = compose.onNodeWithContentDescription("还没想好")
+        fogBubble.assertExists()
+        fogBubble.assertIsDisplayed()
+        compose.onNodeWithText("◌ 在雾里").assertIsDisplayed()
         compose.runOnIdle { assertEquals(emptyList<Priority>(), priorityUpdates) }
     }
 }

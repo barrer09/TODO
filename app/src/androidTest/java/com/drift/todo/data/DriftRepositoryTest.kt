@@ -207,7 +207,7 @@ class DriftRepositoryTest {
 
         // The database is now version 3, so this v1 file has to walk the whole chain.
         val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
-            .addMigrations(DriftDatabase.MIGRATION_1_2, DriftDatabase.MIGRATION_2_3, DriftDatabase.MIGRATION_3_4)
+            .addMigrations(DriftDatabase.MIGRATION_1_2, DriftDatabase.MIGRATION_2_3, DriftDatabase.MIGRATION_3_4, DriftDatabase.MIGRATION_4_5)
             .build()
         try {
             val migratedRepo = DriftRepository(migratedDb)
@@ -285,7 +285,7 @@ class DriftRepositoryTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
-            .addMigrations(DriftDatabase.MIGRATION_2_3, DriftDatabase.MIGRATION_3_4)
+            .addMigrations(DriftDatabase.MIGRATION_2_3, DriftDatabase.MIGRATION_3_4, DriftDatabase.MIGRATION_4_5)
             .build()
         try {
             val migratedRepo = DriftRepository(migratedDb)
@@ -442,7 +442,7 @@ class DriftRepositoryTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
-            .addMigrations(DriftDatabase.MIGRATION_3_4)
+            .addMigrations(DriftDatabase.MIGRATION_3_4, DriftDatabase.MIGRATION_4_5)
             .build()
         try {
             val migratedRepo = DriftRepository(migratedDb)
@@ -694,6 +694,122 @@ class DriftRepositoryTest {
         assertTrue(backup.tasks.isEmpty())
         assertFalse(backup.tasks.any { it.title == "旧任务" })
         assertEquals(1, repository.trash.first().size)
+    }
+
+    @Test
+    fun migration4To5_addsTheFogColumnAndKeepsEveryTask() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration-4-5-${UUID.randomUUID()}.db"
+        val helperConfig = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(4) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `categories` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                            "`normalizedName` TEXT NOT NULL, `color` INTEGER NOT NULL, `symbol` TEXT NOT NULL, " +
+                            "`sortOrder` INTEGER NOT NULL, `latitude` REAL, `longitude` REAL, `locationLabel` TEXT, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                    db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_categories_normalizedName` ON `categories` (`normalizedName`)")
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `tasks` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`notes` TEXT NOT NULL, `categoryId` TEXT, `priority` TEXT NOT NULL, `dueAt` INTEGER, " +
+                            "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `completedAt` INTEGER, " +
+                            "`dueDay` INTEGER, `isAllDay` INTEGER NOT NULL DEFAULT 0, " +
+                            "`timeKind` TEXT NOT NULL DEFAULT 'PLAN', PRIMARY KEY(`id`), " +
+                            "FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_categoryId` ON `tasks` (`categoryId`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_completedAt` ON `tasks` (`completedAt`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_dueAt` ON `tasks` (`dueAt`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_dueDay` ON `tasks` (`dueDay`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_createdAt` ON `tasks` (`createdAt`)")
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `deleted_tasks` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`notes` TEXT NOT NULL, `categoryId` TEXT, `priority` TEXT NOT NULL, `dueAt` INTEGER, " +
+                            "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `completedAt` INTEGER, " +
+                            "`dueDay` INTEGER, `isAllDay` INTEGER NOT NULL DEFAULT 0, " +
+                            "`timeKind` TEXT NOT NULL DEFAULT 'PLAN', `deletedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), " +
+                            "FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_deleted_tasks_categoryId` ON `deleted_tasks` (`categoryId`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_deleted_tasks_deletedAt` ON `deleted_tasks` (`deletedAt`)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `initialization_state` (`id` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                    db.execSQL("INSERT INTO `categories` VALUES ('c1', '工作', '工作', 4286941183, '◈', 0, NULL, NULL, NULL)")
+                    db.execSQL(
+                        "INSERT INTO `tasks` VALUES ('t1', '旧版任务', '备注', 'c1', 'NORMAL', NULL, 10, 10, NULL, " +
+                            "NULL, 0, 'PLAN')",
+                    )
+                    db.execSQL("INSERT INTO `initialization_state` VALUES (1)")
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+        FrameworkSQLiteOpenHelperFactory().create(helperConfig).use { helper ->
+            helper.writableDatabase.version
+        }
+
+        val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
+            .addMigrations(DriftDatabase.MIGRATION_4_5)
+            .build()
+        try {
+            val migratedRepo = DriftRepository(migratedDb)
+            val kept = migratedRepo.tasks.first().single()
+            assertEquals("t1", kept.id)
+            assertEquals("旧版任务", kept.title)
+            assertFalse("旧任务没有雾标记", kept.isFog)
+
+            // The trash table gained the same column, so a deleted task can be restored with its flag.
+            migratedRepo.setFog("t1", fog = true, now = 500L)
+            migratedRepo.deleteTask("t1", now = 600L)
+            val trashed = migratedRepo.trash.first().single()
+            assertTrue(trashed.task.isFog)
+            assertTrue(migratedRepo.restoreDeleted("t1"))
+            assertTrue(migratedRepo.tasks.first().single().isFog)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun puttingATaskIntoTheFogAndBack_isRemembered() = runTest {
+        repository.saveTask(task(id = "fog", title = "还没想好"))
+        val now = 1_000L
+
+        assertTrue(repository.setFog("fog", fog = true, now = now))
+        val fogged = repository.tasks.first().single()
+        assertTrue(fogged.isFog)
+        assertEquals(now, fogged.updatedAt)
+
+        assertTrue(repository.setFog("fog", fog = false, now = now + 10))
+        val revived = repository.tasks.first().single()
+        assertFalse(revived.isFog)
+        assertEquals(now + 10, revived.updatedAt)
+    }
+
+    @Test
+    fun aTaskInTheFogTravelsWithTheBackup() = runTest {
+        repository.saveTask(task(id = "fog", title = "还没想好").copy(isFog = true))
+        repository.saveTask(task(id = "clear", title = "有安排"))
+
+        val backup = repository.exportBackup(includeLocations = false, now = 5)
+
+        assertTrue(backup.tasks.first { it.id == "fog" }.isFog)
+        assertFalse(backup.tasks.first { it.id == "clear" }.isFog)
+
+        val freshDb = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext<Context>(), DriftDatabase::class.java,
+        ).build()
+        try {
+            val fresh = DriftRepository(freshDb)
+            fresh.importBackup(backup)
+            assertTrue(fresh.tasks.first().single { it.id == "fog" }.isFog)
+            assertFalse(fresh.tasks.first().single { it.id == "clear" }.isFog)
+        } finally {
+            freshDb.close()
+        }
     }
 
     private fun task(

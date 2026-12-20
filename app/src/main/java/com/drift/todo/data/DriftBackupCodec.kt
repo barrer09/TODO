@@ -57,7 +57,7 @@ class BackupFormatException(message: String) : IllegalArgumentException(message)
  */
 object DriftBackupCodec {
     const val FORMAT = "drift.export"
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
 
     private const val MAX_CATEGORIES = 5_000
     private const val MAX_TASKS = 100_000
@@ -198,6 +198,11 @@ object DriftBackupCodec {
             dueDay = obj.number("dueDay", where)?.toLong(),
             isAllDay = obj["isAllDay"] as? Boolean ?: throw BackupFormatException("$where 缺少 isAllDay。"),
             timeKind = timeKind,
+            isFog = when (val raw = obj["isFog"]) {
+                null -> false // schemaVersion 1 files did not know about the fog yet
+                is Boolean -> raw
+                else -> throw BackupFormatException("$where 的 isFog 不是 true 或 false。")
+            },
         )
         // The landing point is derived again in the local time zone, so a file exported in
         // another time zone still shows up on the right local day.
@@ -233,6 +238,7 @@ object DriftBackupCodec {
         append(",\"dueDay\":").append(task.dueDay?.toString() ?: "null")
         append(",\"isAllDay\":").append(task.isAllDay)
         append(",\"timeKind\":").append(jsonString(task.timeKind.name))
+        append(",\"isFog\":").append(task.isFog)
         append('}')
     }
 

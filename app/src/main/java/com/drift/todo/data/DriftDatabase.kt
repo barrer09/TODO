@@ -15,7 +15,7 @@ import java.time.ZoneId
 
 @Database(
     entities = [TaskEntity::class, CategoryEntity::class, SeedMarkerEntity::class, DeletedTaskEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(DriftConverters::class)
@@ -80,11 +80,22 @@ abstract class DriftDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds the fog flag to both the live tasks and the trash, so a task that was in the
+         * fog is still in the fog after being deleted and restored. Old rows are not in fog.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN isFog INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE deleted_tasks ADD COLUMN isFog INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun create(context: Context): DriftDatabase = Room.databaseBuilder(
             context.applicationContext,
             DriftDatabase::class.java,
             "drift.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
     }
 }
 

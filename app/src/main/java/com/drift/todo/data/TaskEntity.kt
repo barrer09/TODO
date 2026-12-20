@@ -42,6 +42,8 @@ internal data class TaskEntity(
     val isAllDay: Boolean,
     @ColumnInfo(defaultValue = "'PLAN'")
     val timeKind: TimeKind,
+    @ColumnInfo(defaultValue = "0")
+    val isFog: Boolean,
 )
 
 internal fun TaskEntity.toDomain(): TaskItem = TaskItem(
@@ -57,6 +59,7 @@ internal fun TaskEntity.toDomain(): TaskItem = TaskItem(
     dueDay = dueDay,
     isAllDay = isAllDay,
     timeKind = timeKind,
+    isFog = isFog,
 )
 
 internal fun TaskItem.toEntity(): TaskEntity = TaskEntity(
@@ -72,4 +75,5 @@ internal fun TaskItem.toEntity(): TaskEntity = TaskEntity(
     dueDay = dueDay,
     isAllDay = isAllDay,
     timeKind = timeKind,
+    isFog = isFog,
 )

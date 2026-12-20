@@ -61,6 +61,8 @@ object TimeRules {
      */
     fun isOverdue(task: TaskItem, now: Long, zone: ZoneId = ZoneId.systemDefault()): Boolean {
         if (task.isCompleted) return false
+        // A task in the fog is not being held to its date: it does not nag, it does not count.
+        if (FogRules.isFoggy(task, now)) return false
         if (task.timeKind == TimeKind.PLAN) return false
         val passes = passesAt(task, zone) ?: return false
         return now > passes
@@ -68,6 +70,7 @@ object TimeRules {
 
     /** Whole days between the landing day and today, or null when there is no landing point. */
     fun overdueDays(task: TaskItem, now: Long, zone: ZoneId = ZoneId.systemDefault()): Int? {
+        if (FogRules.isFoggy(task, now)) return null
         val date = localDateOf(task, zone) ?: return null
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val days = ChronoUnit.DAYS.between(date, today).toInt()
@@ -80,6 +83,7 @@ object TimeRules {
      */
     fun landingNote(task: TaskItem, now: Long, zone: ZoneId = ZoneId.systemDefault()): String? {
         if (task.isCompleted) return null
+        if (FogRules.isFoggy(task, now)) return null
         if (localDateOf(task, zone) == null) return null
         if (isOverdue(task, now, zone)) {
             val days = overdueDays(task, now, zone)

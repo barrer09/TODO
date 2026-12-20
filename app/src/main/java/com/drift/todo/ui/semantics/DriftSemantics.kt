@@ -1,6 +1,7 @@
 package com.drift.todo.ui.semantics
 
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import com.drift.todo.domain.FogRules
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeKind
@@ -18,10 +19,14 @@ internal object DriftSemantics {
     const val SET_NORMAL = "设为普通优先级"
     const val MARK_DONE = "标记为已完成"
     const val MARK_OPEN = "标记为未完成"
+    const val FOG = "放进雾里"
+    const val REVIVE = "从雾里转正"
 
     /** A category orb: its symbol, how many tasks it holds and how many of them are urgent. */
-    fun orb(symbol: String, name: String, count: Int, highCount: Int): String =
-        "$symbol $name，${count} 件待办，${highCount} 件高优先级"
+    fun orb(symbol: String, name: String, count: Int, highCount: Int, fogCount: Int = 0): String {
+        val base = "$symbol $name，${count} 件待办，${highCount} 件高优先级"
+        return if (fogCount > 0) "$base，${fogCount} 件在雾里" else base
+    }
 
     fun openOrb(name: String): String = "打开 $name"
 
@@ -42,8 +47,15 @@ internal object DriftSemantics {
     }
 
     /** Everything a reader needs to judge a task without seeing the field. */
-    fun taskState(task: TaskItem, categoryName: String, zone: ZoneId = ZoneId.systemDefault()): String =
-        "$categoryName，${completion(task.isCompleted)}，${priority(task.priority)}优先级，${timing(task, zone)}"
+    fun taskState(
+        task: TaskItem,
+        categoryName: String,
+        zone: ZoneId = ZoneId.systemDefault(),
+        now: Long = System.currentTimeMillis(),
+    ): String {
+        val base = "$categoryName，${completion(task.isCompleted)}，${priority(task.priority)}优先级，${timing(task, zone)}"
+        return if (FogRules.isFoggy(task, now)) "$base，在雾里" else base
+    }
 
     fun openTask(title: String): String = "打开 $title"
 
@@ -55,14 +67,28 @@ internal object DriftSemantics {
         task: TaskItem,
         onSetCompleted: (Boolean) -> Unit,
         onSetPriority: (Priority) -> Unit,
-    ): List<CustomAccessibilityAction> = listOf(
-        CustomAccessibilityAction(if (task.priority == Priority.HIGH) SET_NORMAL else SET_HIGH) {
-            onSetPriority(if (task.priority == Priority.HIGH) Priority.NORMAL else Priority.HIGH)
-            true
-        },
-        CustomAccessibilityAction(if (task.isCompleted) MARK_OPEN else MARK_DONE) {
-            onSetCompleted(!task.isCompleted)
-            true
-        },
-    )
+        onSetFog: ((Boolean) -> Unit)? = null,
+        foggy: Boolean = false,
+    ): List<CustomAccessibilityAction> = buildList {
+        add(
+            CustomAccessibilityAction(if (task.priority == Priority.HIGH) SET_NORMAL else SET_HIGH) {
+                onSetPriority(if (task.priority == Priority.HIGH) Priority.NORMAL else Priority.HIGH)
+                true
+            },
+        )
+        add(
+            CustomAccessibilityAction(if (task.isCompleted) MARK_OPEN else MARK_DONE) {
+                onSetCompleted(!task.isCompleted)
+                true
+            },
+        )
+        if (onSetFog != null && !task.isCompleted) {
+            add(
+                CustomAccessibilityAction(if (foggy) REVIVE else FOG) {
+                    onSetFog(!foggy)
+                    true
+                },
+            )
+        }
+    }
 }

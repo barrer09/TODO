@@ -21,7 +21,7 @@ internal interface TaskDao {
         "UPDATE tasks SET title = :title, notes = :notes, categoryId = :categoryId, " +
             "priority = :priority, dueAt = :dueAt, createdAt = :createdAt, " +
             "updatedAt = :updatedAt, completedAt = :completedAt, dueDay = :dueDay, " +
-            "isAllDay = :isAllDay, timeKind = :timeKind WHERE id = :id",
+            "isAllDay = :isAllDay, timeKind = :timeKind, isFog = :isFog WHERE id = :id",
     )
     suspend fun update(
         id: String,
@@ -36,6 +36,7 @@ internal interface TaskDao {
         dueDay: Long?,
         isAllDay: Boolean,
         timeKind: com.drift.todo.domain.TimeKind,
+        isFog: Boolean,
     ): Int
 
     @Query("SELECT * FROM tasks WHERE id = :id")
@@ -53,4 +54,10 @@ internal interface TaskDao {
     @Query("UPDATE tasks SET priority = :priority, updatedAt = :now WHERE id = :id AND priority != :priority")
     suspend fun setPriority(id: String, priority: com.drift.todo.domain.Priority, now: Long): Int
 
+    /**
+     * Moves a task into or out of the fog. The timestamp always moves: reviving a task that
+     * had drifted in on quiet decay (its stored flag was still false) must reset the clock.
+     */
+    @Query("UPDATE tasks SET isFog = :isFog, updatedAt = :now WHERE id = :id")
+    suspend fun setFog(id: String, isFog: Boolean, now: Long): Int
 }

@@ -76,6 +76,7 @@ class TaskRulesTest {
         val result = TaskRules.filterTasks(
             listOf(tie, completed, nullDue, soonerDue, low, newest, laterDue, high),
             TaskQuery(status = TaskStatus.ALL),
+            now = 0L, // before any task could have drifted into the fog
         )
 
         assertEquals(

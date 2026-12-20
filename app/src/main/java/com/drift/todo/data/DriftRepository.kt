@@ -62,6 +62,7 @@ class DriftRepository(private val db: DriftDatabase) {
                     dueDay = entity.dueDay,
                     isAllDay = entity.isAllDay,
                     timeKind = entity.timeKind,
+                    isFog = entity.isFog,
                 ) == 0
             ) {
                 db.taskDao().insert(entity)
@@ -113,6 +114,13 @@ class DriftRepository(private val db: DriftDatabase) {
         db.taskDao().setPriority(id, priority, now)
     }
 
+    /**
+     * Puts a task into the fog or brings it back. Bringing back always bumps `updatedAt`,
+     * because a task that drifted in on quiet decay still has the stored flag false.
+     */
+    suspend fun setFog(id: String, fog: Boolean, now: Long): Boolean =
+        db.taskDao().setFog(id, fog, now) > 0
+
     suspend fun restoreTask(task: TaskItem) {
         val validated = TimeRules.normalize(task.copy(title = TaskRules.validateTitle(task.title)))
         db.withTransaction {
@@ -131,6 +139,7 @@ class DriftRepository(private val db: DriftDatabase) {
                     dueDay = entity.dueDay,
                     isAllDay = entity.isAllDay,
                     timeKind = entity.timeKind,
+                    isFog = entity.isFog,
                 ) == 0
             ) {
                 db.taskDao().insert(entity)
@@ -350,6 +359,7 @@ class DriftRepository(private val db: DriftDatabase) {
             dueDay = task.dueDay,
             isAllDay = task.isAllDay,
             timeKind = task.timeKind,
+            isFog = task.isFog,
         ) > 0
 
     private companion object {

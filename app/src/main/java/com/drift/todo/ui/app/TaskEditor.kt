@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.drift.todo.data.TRASH_RETENTION_DAYS
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.FogRules
 import com.drift.todo.domain.LandingPoint
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
@@ -55,17 +57,23 @@ internal fun TaskEditor(
     val startingDay = if (initial != null) initial.dueDay else initialDue?.let { TimeRules.epochDayOf(it) }
     val startingAllDay = initial?.isAllDay ?: false
     val startingKind = initial?.timeKind ?: TimeKind.PLAN
+    val startingFog = remember(initial?.id) {
+        val task = initial
+        task != null && (if (task.isCompleted) task.isFog else FogRules.isFoggy(task, System.currentTimeMillis()))
+    }
     var categoryId by rememberSaveable(initial?.id) { mutableStateOf(startingCategory) }
     var dueAt by rememberSaveable(initial?.id) { mutableStateOf(startingDue) }
     var dueDay by rememberSaveable(initial?.id) { mutableStateOf(startingDay) }
     var isAllDay by rememberSaveable(initial?.id) { mutableStateOf(startingAllDay) }
     var timeKind by rememberSaveable(initial?.id) { mutableStateOf(startingKind.name) }
+    var fog by rememberSaveable(initial?.id) { mutableStateOf(startingFog) }
     var showDate by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     val dirty = title != (initial?.title ?: "") || notes != (initial?.notes ?: "") ||
         priority != (initial?.priority?.name ?: Priority.NORMAL.name) || categoryId != startingCategory ||
-        dueAt != startingDue || dueDay != startingDay || isAllDay != startingAllDay || timeKind != startingKind.name
+        dueAt != startingDue || dueDay != startingDay || isAllDay != startingAllDay || timeKind != startingKind.name ||
+        fog != startingFog
     val dismiss = { if (!busy) { if (dirty) confirmDiscard = true else onDismiss() } }
     val draft: () -> TaskItem = {
         val now = System.currentTimeMillis()
@@ -74,7 +82,7 @@ internal fun TaskEditor(
             categoryId = categoryId.takeIf { id -> categories.any { it.id == id } },
             priority = Priority.valueOf(priority), dueAt = dueAt,
             createdAt = initial?.createdAt ?: now, updatedAt = now, completedAt = initial?.completedAt,
-            dueDay = dueDay, isAllDay = isAllDay, timeKind = TimeKind.valueOf(timeKind),
+            dueDay = dueDay, isAllDay = isAllDay, timeKind = TimeKind.valueOf(timeKind), isFog = fog,
         )
     }
 
@@ -135,6 +143,23 @@ internal fun TaskEditor(
             Priority.entries.forEach { value ->
                 OrbitAction(when (value) { Priority.LOW -> "低"; Priority.NORMAL -> "普通"; Priority.HIGH -> "高" }, { priority = value.name }, Modifier.weight(1f), selected = value.name == priority, enabled = !busy)
             }
+        }
+        if (initial?.isCompleted != true) {
+            DriftText("05 / 雾", size = 12, color = Fog, mono = true)
+            OrbitAction(
+                if (fog) "从雾里转正" else "放进雾里",
+                { fog = !fog },
+                Modifier.fillMaxWidth(),
+                selected = fog,
+                enabled = !busy,
+                description = if (fog) "从雾里转正" else "放进雾里",
+            )
+            DriftText(
+                if (fog) "在雾里：不排在前面、不催、不占高亮，随时可以转正。"
+                else "放进雾里后，它不排在前面、不催、不占高亮。没有时间落点又 ${FogRules.QUIET_DAYS} 天没动过的待办会自动沉入雾里。",
+                size = 12,
+                color = Fog,
+            )
         }
         OrbitAction(if (busy) "正在保存…" else if (initial == null) "放入任务场 ↗" else "保存这条轨迹 ↗", {
             onSave(draft())

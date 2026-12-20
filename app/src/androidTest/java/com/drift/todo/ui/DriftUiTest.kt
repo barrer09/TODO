@@ -94,7 +94,7 @@ class DriftUiTest {
         val category = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈")
         val task = TaskItem(
             id = "task-1", title = "准备报告", categoryId = category.id,
-            createdAt = 1L, updatedAt = 1L,
+            createdAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis(),
         )
         var saved: Category? = null
         var deletedId: String? = null
@@ -194,7 +194,7 @@ class DriftUiTest {
 
     @Test
     fun taskEditor_editingUnscheduledTaskDoesNotInheritCreateDefaults() {
-        val initial = TaskItem(id = "existing", title = "待安排", createdAt = 1L, updatedAt = 1L)
+        val initial = TaskItem(id = "existing", title = "待安排", createdAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis())
         val category = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈")
         var saved: TaskItem? = null
         compose.setContent {
@@ -233,8 +233,8 @@ class DriftUiTest {
             id = "complete-draft",
             title = "原来的标题",
             notes = "原来的备注",
-            createdAt = 1L,
-            updatedAt = 1L,
+            createdAt = System.currentTimeMillis(),
+            updatedAt = System.currentTimeMillis(),
         )
         var saved: TaskItem? = null
         var completed: TaskItem? = null

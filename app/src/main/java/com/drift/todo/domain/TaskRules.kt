@@ -18,8 +18,15 @@ object TaskRules {
     /**
      * Filters and sorts without changing [tasks]. Title and notes are
      * matched case-insensitively; sorting is stable for equal values.
+     *
+     * Tasks in the fog come after every active task (whatever their priority) and before
+     * completed ones. `now` decides who has drifted; it is passed in so the rule stays testable.
      */
-    fun filterTasks(tasks: List<TaskItem>, query: TaskQuery): List<TaskItem> {
+    fun filterTasks(
+        tasks: List<TaskItem>,
+        query: TaskQuery,
+        now: Long = System.currentTimeMillis(),
+    ): List<TaskItem> {
         val searchText = query.text.trim()
         val filtered = tasks.filter { task ->
             matchesStatus(task, query.status) &&
@@ -29,6 +36,7 @@ object TaskRules {
 
         return filtered.sortedWith(
             compareBy<TaskItem> { it.isCompleted }
+                .thenBy { FogRules.isFoggy(it, now) }
                 .thenByDescending { it.priority.weight }
                 .thenBy(nullsLast(naturalOrder())) { TimeRules.sortKey(it) }
                 .thenByDescending { it.createdAt },

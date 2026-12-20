@@ -65,7 +65,8 @@ class DriftBackupCodecTest {
                 isAllDay = true,
                 timeKind = TimeKind.APPOINTMENT,
             ),
-            TaskItem(id = "someday", title = "整理书架", createdAt = 60, updatedAt = 70),
+            // A task the user put into the fog must survive a back-up round trip.
+            TaskItem(id = "someday", title = "整理书架", createdAt = 60, updatedAt = 70, isFog = true),
         ),
     )
 
@@ -85,6 +86,8 @@ class DriftBackupCodecTest {
         assertTrue(decoded.tasks[1].isAllDay)
         assertNull(decoded.tasks[1].dueAt)
         assertNull(decoded.tasks[2].dueDay)
+        assertTrue(decoded.tasks[2].isFog)
+        assertFalse(decoded.tasks[0].isFog)
     }
 
     @Test
@@ -128,7 +131,7 @@ class DriftBackupCodecTest {
                 "format", "schemaVersion", "exportedAt", "includeLocations", "categories", "tasks",
                 "id", "name", "color", "symbol", "sortOrder",
                 "title", "notes", "categoryId", "priority", "dueAt", "createdAt", "updatedAt",
-                "completedAt", "dueDay", "isAllDay", "timeKind",
+                "completedAt", "dueDay", "isAllDay", "timeKind", "isFog",
             ),
             keys,
         )
@@ -176,7 +179,7 @@ class DriftBackupCodecTest {
 
     @Test
     fun decode_rejectsABackupFromANewerAppVersion() {
-        val newer = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0," +
+        val newer = "{\"format\":\"drift.export\",\"schemaVersion\":3,\"exportedAt\":0," +
             "\"includeLocations\":false,\"categories\":[],\"tasks\":[]}"
 
         assertRejects("升级") { DriftBackupCodec.decode(newer) }
@@ -216,6 +219,23 @@ class DriftBackupCodecTest {
             "\"latitude\":31.2,\"longitude\":null,\"locationLabel\":null}],\"tasks\":[]}"
 
         assertRejects("坐标") { DriftBackupCodec.decode(text) }
+    }
+
+    @Test
+    fun decode_aSchemaOneBackup_hasNoFogYet() {
+        // Backups written before the fog existed carry no `isFog` key. They still import.
+        val text = "{\"format\":\"drift.export\",\"schemaVersion\":1,\"exportedAt\":0,\"includeLocations\":false," +
+            "\"categories\":[],\"tasks\":[{\"id\":\"t\",\"title\":\"x\",\"priority\":\"NORMAL\"," +
+            "\"createdAt\":0,\"updatedAt\":0,\"isAllDay\":false,\"timeKind\":\"PLAN\"}]}"
+
+        val decoded = DriftBackupCodec.decode(text)
+
+        assertFalse(decoded.tasks.single().isFog)
+        assertRejects("isFog") {
+            DriftBackupCodec.decode(text.replace("\"timeKind\":\"PLAN\"", "\"timeKind\":\"PLAN\",\"isFog\":1"))
+        }
+        // …and re-encoding the same library now writes the documented schema.
+        assertTrue(DriftBackupCodec.encode(decoded).contains("\"schemaVersion\": ${DriftBackupCodec.SCHEMA_VERSION}"))
     }
 
     @Test
