@@ -19,7 +19,7 @@
 
 ## 3. 权限与隐私一致性
 
-- [ ] 核对合并后的 Release `AndroidManifest.xml`：仅声明 `INTERNET` 与 `ACCESS_COARSE_LOCATION`（无 `ACCESS_FINE_LOCATION`），`android:allowBackup="false"` 且保留 `backup_rules.xml` 与 `data_extraction_rules.xml`。
+- [ ] 核对合并后的 Release `AndroidManifest.xml`：仅声明 `INTERNET`、`ACCESS_COARSE_LOCATION` 与 `REQUEST_INSTALL_PACKAGES`（无 `ACCESS_FINE_LOCATION`），`android:allowBackup="false"` 且保留 `backup_rules.xml` 与 `data_extraction_rules.xml`，`FileProvider` 仅暴露 `cache/updates/`。
 - [ ] 核对 [docs/privacy-policy.md](privacy-policy.md)、[README.md](../README.md) 与应用内「使用指引」描述一致，无未实现承诺（不承诺通知/提醒、云同步、加密备份或后台周期任务）。
 
 ## 4. 真机与兼容性验收
@@ -32,7 +32,7 @@
 ## 5. 侧载交付物（阶段 1）
 
 - [ ] 记录已签名 Release APK 文件名与大小。
-- [ ] 计算并公布 APK 的 `SHA-256` 校验值（`certutil -hashfile <apk> SHA256` 或 `sha256sum`）。
+- [ ] 计算并公布 APK 的 `SHA-256` 校验值（`certutil -hashfile <apk> SHA256` 或 `sha256sum`），在上传至 GitHub Releases 时一并附上 `.sha256` 校验文件（或在 Release 正文写明 `SHA-256: <64位十六进制>`），以便客户端自动完成 SHA-256 校验。
 - [ ] 使用 `apksigner verify --print-certs <apk>` 记录并公布签名证书 SHA-256 指纹。
 - [ ] 在发布说明与 README 中注明：**从开发调试包（`app-debug.apk`）切换到正式签名发布包需要卸载重装**（先通过「备份与迁移」导出 JSON，重装后再导入）。
 - [ ] 确认根目录 [LICENSE](../LICENSE) 随版本一并发布，并打好 git tag。

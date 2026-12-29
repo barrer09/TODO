@@ -16,16 +16,23 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.LandingPoint
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeRules
+import com.drift.todo.domain.UpdateRelease
 import com.drift.todo.ui.app.BackupChamber
 import com.drift.todo.ui.app.CategoryStudio
 import com.drift.todo.ui.app.TaskEditor
 import com.drift.todo.ui.app.TimeOrbit
+import com.drift.todo.ui.app.UpdateChamber
+import com.drift.todo.ui.app.UpdateUiState
 import com.drift.todo.ui.theme.DriftTheme
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -540,5 +547,73 @@ class DriftUiTest {
 
         compose.onNodeWithText("导入完成：任务新增 0 件、更新 0 件、跳过 1 件；分类新增 0 个、更新 0 个、沿用同名 0 个。 跳过的任务：旧任务")
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun updateChamber_manualCheckAndDownloadAndInstallStatesWorkEndToEnd() {
+        val sampleRelease = UpdateRelease(
+            tagName = "v0.2.0",
+            versionName = "0.2.0",
+            title = "DRIFT 0.2.0",
+            notes = "新增在线更新与性能优化",
+            htmlUrl = "https://github.com/barrer09/TODO/releases/tag/v0.2.0",
+            apkName = "drift-0.2.0.apk",
+            apkDownloadUrl = "https://github.com/barrer09/TODO/releases/download/v0.2.0/drift-0.2.0.apk",
+            apkSizeBytes = 1_200_000L,
+            expectedSha256 = "a".repeat(64),
+            checksumAssetUrl = null,
+            publishedAt = "2026-12-29T12:00:00Z",
+            isPrerelease = false,
+        )
+        var uiState by mutableStateOf<UpdateUiState>(UpdateUiState.Idle)
+        var canInstall by mutableStateOf(false)
+        var checked = 0
+        var downloadedRelease: UpdateRelease? = null
+        var openedPerm = 0
+        var installedFile: File? = null
+
+        compose.setContent {
+            DriftTheme {
+                UpdateChamber(
+                    currentVersionLabel = "v0.1.0-beta.4 (vc4)",
+                    state = uiState,
+                    canInstallPackages = canInstall,
+                    onCheck = { checked++ },
+                    onDownload = { downloadedRelease = it },
+                    onCancelDownload = {},
+                    onInstall = { installedFile = it },
+                    onOpenInstallPermission = { openedPerm++ },
+                    onOpenBrowser = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("UPDATE BAY / 在线更新").assertIsDisplayed()
+        compose.onNodeWithContentDescription("检查 GitHub Releases 新版本").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, checked) }
+
+        compose.runOnIdle { uiState = UpdateUiState.Available(sampleRelease) }
+        compose.onNodeWithText("发现新版本：v0.2.0").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("新增在线更新与性能优化").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("下载新版本安装包 drift-0.2.0.apk").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("v0.2.0", downloadedRelease?.tagName) }
+
+        val fakeApk = File("/tmp/drift-0.2.0.apk")
+        compose.runOnIdle {
+            uiState = UpdateUiState.ReadyToInstall(
+                release = sampleRelease,
+                apkFile = fakeApk,
+                actualSha256 = "a".repeat(64),
+                sha256Verified = true,
+            )
+        }
+        compose.onNodeWithText("安装包下载完成，SHA-256 校验通过。").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("前往系统设置开启安装未知应用权限").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, openedPerm) }
+
+        compose.runOnIdle { canInstall = true }
+        compose.onNodeWithContentDescription("调用系统安装器安装更新").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(fakeApk, installedFile) }
     }
 }

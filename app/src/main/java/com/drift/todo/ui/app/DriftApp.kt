@@ -53,9 +53,13 @@ import com.drift.todo.presentation.DriftViewModel
 import com.drift.todo.ui.field.DriftNebulaField
 import com.drift.todo.ui.field.UncategorizedOrbKey
 import com.drift.todo.ui.semantics.DriftPreferences
+import com.drift.todo.update.GitHubAppUpdater
+import com.drift.todo.update.UpdateCheckResult
+import com.drift.todo.update.UpdateDownloadResult
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -72,9 +76,18 @@ fun DriftApp(viewModel: DriftViewModel) {
     var showHelp by rememberSaveable { mutableStateOf(false) }
     var showTrash by rememberSaveable { mutableStateOf(false) }
     var showBackup by rememberSaveable { mutableStateOf(false) }
+    var showUpdate by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val preferences = remember(context) { DriftPreferences(context) }
     var reduceMotion by rememberSaveable { mutableStateOf(preferences.reduceMotion) }
+
+    // Manual-only online update state; no network request is made until the user taps check.
+    val updater = remember(context) { GitHubAppUpdater(context) }
+    val currentAppVersion = remember(updater) { updater.currentVersion() }
+    val updateScope = rememberCoroutineScope()
+    var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var canInstallPackages by remember { mutableStateOf(updater.canRequestPackageInstalls()) }
 
     // Backup state belongs to this screen, not to the saved library. The file pickers return
     // through ActivityResult; the write happens here, after the user chose the destination.
@@ -136,12 +149,13 @@ fun DriftApp(viewModel: DriftViewModel) {
 
     val activeCategory = state.categories.firstOrNull { it.id == activeOrbKey }
     val selected = state.allTasks.firstOrNull { it.id == selectedId }
-    val modalOpen = creating || selected != null || showCategories || showStructure || showHelp || showTrash || showBackup
+    val modalOpen = creating || selected != null || showCategories || showStructure || showHelp || showTrash || showBackup || showUpdate
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> viewModel.startLocationUpdates()
+                Lifecycle.Event.ON_RESUME -> canInstallPackages = updater.canRequestPackageInstalls()
                 Lifecycle.Event.ON_STOP -> viewModel.stopLocationUpdates()
                 else -> Unit
             }
@@ -474,13 +488,102 @@ fun DriftApp(viewModel: DriftViewModel) {
                 enabled = !state.busy,
                 description = "打开备份与迁移",
             )
+            OrbitAction(
+                label = "检查更新…",
+                onClick = {
+                    showHelp = false
+                    canInstallPackages = updater.canRequestPackageInstalls()
+                    showUpdate = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.busy,
+                description = "打开在线更新",
+            )
             DriftText(
-                "任务、分类与定位默认只在这台设备上\n不参与云备份或设备迁移 · 无账号\n联网仅用于系统地名解析\n备份与迁移只由你发起，导出的是明文 JSON",
+                "任务、分类与定位默认只在这台设备上\n不参与云备份或设备迁移 · 无账号\n联网仅用于系统地名解析与你手动检查更新\n备份与迁移只由你发起，导出的是明文 JSON",
                 size = 12,
                 mono = true,
                 color = Lime,
             )
         }
+    }
+    if (showUpdate) {
+        val startCheck: () -> Unit = {
+            if (updateState !is UpdateUiState.Checking && updateState !is UpdateUiState.Downloading) {
+                updateScope.launch {
+                    updateState = UpdateUiState.Checking
+                    updateState = when (val result = updater.checkForUpdate()) {
+                        is UpdateCheckResult.UpToDate -> UpdateUiState.UpToDate(result.currentVersion)
+                        is UpdateCheckResult.Available -> UpdateUiState.Available(result.release)
+                        is UpdateCheckResult.Failed -> UpdateUiState.Failed(result.message, result.fallbackUrl)
+                    }
+                }
+            }
+        }
+        UpdateChamber(
+            currentVersionLabel = "v${currentAppVersion.versionName} (vc${currentAppVersion.versionCode})",
+            state = updateState,
+            canInstallPackages = canInstallPackages,
+            onCheck = startCheck,
+            onDownload = { release ->
+                updateDownloadJob?.cancel()
+                updateDownloadJob = updateScope.launch {
+                    updateState = UpdateUiState.Downloading(release, 0L, release.apkSizeBytes)
+                    val result = updater.downloadUpdate(release) { downloaded, total ->
+                        updateState = UpdateUiState.Downloading(release, downloaded, total)
+                    }
+                    canInstallPackages = updater.canRequestPackageInstalls()
+                    updateState = when (result) {
+                        is UpdateDownloadResult.Ready -> UpdateUiState.ReadyToInstall(
+                            release = result.release,
+                            apkFile = result.apkFile,
+                            actualSha256 = result.actualSha256,
+                            sha256Verified = result.sha256Verified,
+                        )
+                        is UpdateDownloadResult.Failed -> UpdateUiState.Failed(result.message, result.fallbackUrl)
+                    }
+                }
+            },
+            onCancelDownload = {
+                updateDownloadJob?.cancel()
+                updateDownloadJob = null
+                val current = updateState
+                updateState = if (current is UpdateUiState.Downloading) {
+                    UpdateUiState.Available(current.release)
+                } else {
+                    UpdateUiState.Idle
+                }
+            },
+            onInstall = { apkFile ->
+                canInstallPackages = updater.canRequestPackageInstalls()
+                if (canInstallPackages) {
+                    runCatching { context.startActivity(updater.buildInstallIntent(apkFile)) }
+                        .onFailure {
+                            updateState = UpdateUiState.Failed("无法调起系统安装器，请改用浏览器下载安装。")
+                        }
+                }
+            },
+            onOpenInstallPermission = {
+                runCatching { context.startActivity(updater.buildUnknownSourcesSettingsIntent()) }
+                    .onFailure {
+                        updateState = UpdateUiState.Failed("无法打开系统安装权限设置，请在系统设置中手动开启。")
+                    }
+            },
+            onOpenBrowser = { url ->
+                runCatching { context.startActivity(updater.buildBrowserIntent(url)) }
+                    .onFailure {
+                        updateState = UpdateUiState.Failed("设备上未找到可用的浏览器应用。")
+                    }
+            },
+            onDismiss = {
+                updateDownloadJob?.cancel()
+                updateDownloadJob = null
+                showUpdate = false
+                if (updateState is UpdateUiState.Downloading) {
+                    updateState = UpdateUiState.Idle
+                }
+            },
+        )
     }
     if (showBackup) {
         BackupChamber(
