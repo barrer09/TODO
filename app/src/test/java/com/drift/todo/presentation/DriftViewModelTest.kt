@@ -6,10 +6,13 @@ import com.drift.todo.data.DriftBackup
 import com.drift.todo.data.DriftStore
 import com.drift.todo.data.ImportReport
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.LocationBinding
+import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.LocationSnapshot
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TrashedTask
+import com.drift.todo.domain.UncategorizedTerritory
 import com.drift.todo.domain.UpdateRelease
 import com.drift.todo.location.LocationTracker
 import com.drift.todo.update.AppUpdater
@@ -154,12 +157,47 @@ class DriftViewModelTest {
         assertNull(vm.locationPick.value)
     }
 
+    @Test
+    fun nearestMatchAndLaunchCategoryIdSupportUncategorizedLocation() = runTest(dispatcher) {
+        val store = FakeDriftStore()
+        val tracker = FakeLocationTracker()
+        val vm = DriftViewModel(store, tracker, FakeAppUpdater(), SavedStateHandle())
+        val collectJob = backgroundScope.launch { vm.state.collect {} }
+        advanceUntilIdle()
+
+        val binding = LocationBinding(31.2304, 121.4737, "随手记地点")
+        vm.saveUncategorizedLocation(binding)
+        tracker.locationFlow.value = LocationSnapshot(31.2310, 121.4737, 1000L, "附近")
+        advanceUntilIdle()
+
+        assertEquals(binding, vm.state.value.uncategorizedLocation)
+        assertEquals(UncategorizedTerritory.KEY, vm.state.value.nearestMatch?.id)
+        assertEquals(UncategorizedTerritory.NAME, vm.state.value.nearestMatch?.name)
+        assertTrue(vm.state.value.nearestMatch?.isUncategorized == true)
+        assertNull("saveUncategorizedLocation marks launch navigation handled", vm.state.value.launchCategoryId)
+
+        val freshVm = DriftViewModel(store, tracker, FakeAppUpdater(), SavedStateHandle())
+        val freshJob = backgroundScope.launch { freshVm.state.collect {} }
+        advanceUntilIdle()
+        assertEquals(UncategorizedTerritory.KEY, freshVm.state.value.launchCategoryId)
+
+        // Saving invalid coordinates reports an error and leaves the existing binding intact.
+        vm.saveUncategorizedLocation(LocationBinding(95.0, 121.4737, "越界"))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.error)
+        assertEquals(binding, vm.state.value.uncategorizedLocation)
+
+        freshJob.cancel()
+        collectJob.cancel()
+    }
+
     private class FakeDriftStore(
         private val failTasksFlow: Boolean = false,
     ) : DriftStore {
         val tasksFlow = MutableStateFlow<List<TaskItem>>(emptyList())
         val categoriesFlow = MutableStateFlow<List<Category>>(emptyList())
         val trashFlow = MutableStateFlow<List<TrashedTask>>(emptyList())
+        val uncategorizedLocationFlow = MutableStateFlow<LocationBinding?>(null)
         var failRestore = false
 
         override val tasks: Flow<List<TaskItem>> = if (failTasksFlow) {
@@ -169,6 +207,7 @@ class DriftViewModelTest {
         }
         override val categories: Flow<List<Category>> = categoriesFlow
         override val trash: Flow<List<TrashedTask>> = trashFlow
+        override val uncategorizedLocation: Flow<LocationBinding?> = uncategorizedLocationFlow
 
         override suspend fun initialize() = Unit
         override suspend fun saveTask(task: TaskItem) {
@@ -200,8 +239,12 @@ class DriftViewModelTest {
             categoriesFlow.value = categoriesFlow.value.filterNot { it.id == id }
         }
 
+        override suspend fun saveUncategorizedLocation(location: LocationBinding?) {
+            uncategorizedLocationFlow.value = location?.let(LocationRules::validateLocationBinding)
+        }
+
         override suspend fun exportBackup(includeLocations: Boolean, now: Long): DriftBackup =
-            DriftBackup(now, includeLocations, categoriesFlow.value, tasksFlow.value)
+            DriftBackup(now, includeLocations, categoriesFlow.value, tasksFlow.value, uncategorizedLocationFlow.value)
 
         override suspend fun importBackup(backup: DriftBackup): ImportReport = ImportReport()
     }
@@ -209,8 +252,8 @@ class DriftViewModelTest {
     private class FakeLocationTracker(
         private val fetchResult: Result<LocationSnapshot> = Result.failure(IllegalStateException("no fix")),
     ) : LocationTracker {
-        private val _location = MutableStateFlow<LocationSnapshot?>(null)
-        override val location: StateFlow<LocationSnapshot?> = _location.asStateFlow()
+        val locationFlow = MutableStateFlow<LocationSnapshot?>(null)
+        override val location: StateFlow<LocationSnapshot?> = locationFlow.asStateFlow()
         override fun hasPermission(): Boolean = true
         override fun startPeriodicUpdates() = Unit
         override fun stopPeriodicUpdates() = Unit

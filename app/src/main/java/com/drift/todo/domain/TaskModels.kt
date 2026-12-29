@@ -67,6 +67,12 @@ data class Category(
         get() = latitude != null && longitude != null
 }
 
+data class LocationBinding(
+    val latitude: Double,
+    val longitude: Double,
+    val locationLabel: String? = null,
+)
+
 data class LocationSnapshot(
     val latitude: Double,
     val longitude: Double,
@@ -89,10 +95,54 @@ data class LandingPoint(
         get() = dueAt == null && dueDay == null
 }
 
+/**
+ * Shared domain metadata for the virtual uncategorized territory ("随手记").
+ *
+ * Visual tint is intentionally excluded from the domain layer; UI layers resolve it from the
+ * active theme palette (`palette.info`).
+ */
+object UncategorizedTerritory {
+    const val KEY: String = "__uncategorized__"
+    const val NAME: String = "随手记"
+    const val SYMBOL: String = "◇"
+}
+
 data class CategoryMatch(
     val category: Category,
     val distanceMeters: Double,
 )
+
+data class LaunchTargetMatch(
+    val id: String,
+    val name: String,
+    val symbol: String,
+    val distanceMeters: Double,
+    val locationLabel: String? = null,
+    val category: Category? = null,
+) {
+    val isUncategorized: Boolean
+        get() = category == null
+
+    companion object {
+        fun ofCategory(category: Category, distanceMeters: Double): LaunchTargetMatch = LaunchTargetMatch(
+            id = category.id,
+            name = category.name,
+            symbol = category.symbol,
+            distanceMeters = distanceMeters,
+            locationLabel = category.locationLabel,
+            category = category,
+        )
+
+        fun uncategorized(location: LocationBinding, distanceMeters: Double): LaunchTargetMatch = LaunchTargetMatch(
+            id = UncategorizedTerritory.KEY,
+            name = UncategorizedTerritory.NAME,
+            symbol = UncategorizedTerritory.SYMBOL,
+            distanceMeters = distanceMeters,
+            locationLabel = location.locationLabel,
+            category = null,
+        )
+    }
+}
 
 enum class TaskStatus {
     OPEN,

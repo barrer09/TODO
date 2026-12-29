@@ -41,6 +41,7 @@ import com.drift.todo.domain.FogRules
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeRules
+import com.drift.todo.domain.UncategorizedTerritory
 import com.drift.todo.ui.semantics.DriftSemantics
 import java.time.ZoneId
 
@@ -101,7 +102,7 @@ internal fun DriftStructurePage(
             } else {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(tasks, key = { it.id }) { task ->
-                        val categoryName = categories.firstOrNull { it.id == task.categoryId }?.name ?: "随手记"
+                        val categoryName = categories.firstOrNull { it.id == task.categoryId }?.name ?: UncategorizedTerritory.NAME
                         StructureTaskRow(
                             task = task,
                             categoryName = categoryName,

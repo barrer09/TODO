@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drift.todo.domain.FogRules
 import com.drift.todo.domain.TaskStatus
+import com.drift.todo.domain.UncategorizedTerritory
 import com.drift.todo.presentation.DriftViewModel
 import com.drift.todo.presentation.UiCompletionKind
 import com.drift.todo.ui.field.DriftNebulaField
@@ -232,7 +233,7 @@ private fun DriftAppBody(
     val contextHint = when {
         state.query.text.isNotBlank() && activeOrbKey == null -> "全局搜索"
         activeOrbKey != null -> "分类内事项"
-        state.nearestMatch != null -> "附近 · ${state.nearestMatch!!.category.name}"
+        state.nearestMatch != null -> "附近 · ${state.nearestMatch!!.name}"
         else -> "分类星环"
     }
 
@@ -291,7 +292,7 @@ private fun DriftAppBody(
                         }
                         DriftText(
                             text = when {
-                                activeOrbKey == UncategorizedOrbKey -> "随手记"
+                                activeOrbKey == UncategorizedOrbKey -> UncategorizedTerritory.NAME
                                 activeCategory != null -> activeCategory.name
                                 else -> "DRIFT"
                             },
@@ -524,6 +525,7 @@ private fun DriftAppBody(
             isError = state.error,
             selectionEnabled = !creating && selected == null,
             currentLocation = state.currentLocation,
+            uncategorizedLocation = state.uncategorizedLocation,
             locating = state.locating,
             pendingLocationPick = locationPick,
             resetSignal = categoryResetSignal,
@@ -535,6 +537,7 @@ private fun DriftAppBody(
                 showCategories = false
             },
             onSave = { category, _ -> viewModel.saveCategory(category) },
+            onSaveUncategorizedLocation = { location, _ -> viewModel.saveUncategorizedLocation(location) },
             onDelete = { id, _ -> viewModel.deleteCategory(id) },
             onDismiss = { viewModel.clearError(); showCategories = false },
         )

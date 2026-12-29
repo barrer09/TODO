@@ -10,6 +10,14 @@ object TaskRules {
         return validated
     }
 
+    fun validateCategoryId(id: String): String {
+        require(id.isNotBlank()) { "Category id must not be blank" }
+        require(id != UncategorizedTerritory.KEY) {
+            "Category id '$id' is reserved for uncategorized tasks"
+        }
+        return id
+    }
+
     fun validateCategoryName(name: String): String {
         val validated = name.trim()
         require(validated.isNotEmpty()) { "Category name must not be blank" }

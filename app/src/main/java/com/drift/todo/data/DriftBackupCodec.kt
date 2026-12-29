@@ -1,12 +1,14 @@
 package com.drift.todo.data
 
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.LocationBinding
 import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TaskRules
 import com.drift.todo.domain.TimeKind
 import com.drift.todo.domain.TimeRules
+import com.drift.todo.domain.UncategorizedTerritory
 
 /**
  * A whole-library snapshot: exactly what a Drift export file carries.
@@ -19,6 +21,7 @@ data class DriftBackup(
     val includeLocations: Boolean,
     val categories: List<Category>,
     val tasks: List<TaskItem>,
+    val uncategorizedLocation: LocationBinding? = null,
 )
 
 /** What an import changed, and what it left alone. Shown to the user after an import. */
@@ -53,12 +56,21 @@ class BackupFormatException(message: String) : IllegalArgumentException(message)
  * Reads and writes the Drift export format — a plain, human-readable `.json` file.
  *
  * The format is deliberately dumb: one object with `format`, `schemaVersion`, `exportedAt`,
- * `includeLocations`, `categories` and `tasks`. It is not encrypted and never claims to be;
- * excluding locations means leaving the location fields out entirely.
+ * `includeLocations`, optional `uncategorizedLocation` (present only when `includeLocations` is
+ * true and a location is bound), `categories` and `tasks`. It is not encrypted and never claims
+ * to be; excluding locations means leaving all location fields (including `uncategorizedLocation`)
+ * out entirely.
+ *
+ * Schema compatibility:
+ * - v1: initial format (no `isFog`, no `uncategorizedLocation`).
+ * - v2: adds `isFog` on tasks.
+ * - v3: adds optional top-level `uncategorizedLocation`.
+ * Older v1/v2 backups decode cleanly with defaults (`isFog = false`, `uncategorizedLocation = null`)
+ * and re-encode as [SCHEMA_VERSION]; files with a newer version are rejected.
  */
 object DriftBackupCodec {
     const val FORMAT = "drift.export"
-    const val SCHEMA_VERSION = 2
+    const val SCHEMA_VERSION = 3
 
     private const val MAX_CATEGORIES = 5_000
     private const val MAX_TASKS = 100_000
@@ -69,6 +81,9 @@ object DriftBackupCodec {
         append("  \"schemaVersion\": ").append(SCHEMA_VERSION).append(",\n")
         append("  \"exportedAt\": ").append(backup.exportedAt).append(",\n")
         append("  \"includeLocations\": ").append(backup.includeLocations).append(",\n")
+        if (backup.includeLocations && backup.uncategorizedLocation != null) {
+            append("  \"uncategorizedLocation\": ").append(locationBindingJson(backup.uncategorizedLocation)).append(",\n")
+        }
         append("  \"categories\": [")
         backup.categories.forEachIndexed { index, category ->
             if (index > 0) append(',')
@@ -133,11 +148,17 @@ object DriftBackupCodec {
                 throw BackupFormatException("备份里有两件编号相同的任务：${task.id}。")
             }
         }
+        val uncategorizedLocation = if (includeLocations) {
+            doc["uncategorizedLocation"]?.let { decodeLocationBinding(it, "随手记位置") }
+        } else {
+            null
+        }
         return DriftBackup(
             exportedAt = exportedAt,
             includeLocations = includeLocations,
             categories = categories,
             tasks = tasks,
+            uncategorizedLocation = uncategorizedLocation,
         )
     }
 
@@ -146,6 +167,9 @@ object DriftBackupCodec {
         val obj = raw?.asObject() ?: throw BackupFormatException("$where 不是 JSON 对象。")
         val id = obj.requiredString("id", where)
         if (id.isBlank()) throw BackupFormatException("$where 缺少编号。")
+        if (id == UncategorizedTerritory.KEY) {
+            throw BackupFormatException("$where 使用了系统保留编号：$id。")
+        }
         val name = try {
             TaskRules.validateCategoryName(obj.requiredString("name", where))
         } catch (error: IllegalArgumentException) {
@@ -191,6 +215,9 @@ object DriftBackupCodec {
         val obj = raw?.asObject() ?: throw BackupFormatException("$where 不是 JSON 对象。")
         val id = obj.requiredString("id", where)
         if (id.isBlank()) throw BackupFormatException("$where 缺少编号。")
+        if (id == UncategorizedTerritory.KEY) {
+            throw BackupFormatException("$where 使用了系统保留编号：$id。")
+        }
         val title = try {
             TaskRules.validateTitle(obj.requiredString("title", where))
         } catch (error: IllegalArgumentException) {
@@ -237,6 +264,34 @@ object DriftBackupCodec {
         // The landing point is derived again in the local time zone, so a file exported in
         // another time zone still shows up on the right local day.
         return TimeRules.normalize(task)
+    }
+
+    private fun decodeLocationBinding(raw: Any, where: String): LocationBinding {
+        val obj = raw.asObject() ?: throw BackupFormatException("$where 不是 JSON 对象。")
+        val latitude = obj.finiteDouble("latitude", where)
+            ?: throw BackupFormatException("$where 缺少 latitude。")
+        val longitude = obj.finiteDouble("longitude", where)
+            ?: throw BackupFormatException("$where 缺少 longitude。")
+        if (!latitude.isFinite() || latitude < -90.0 || latitude > 90.0) {
+            throw BackupFormatException("$where 的纬度不合法。")
+        }
+        if (!longitude.isFinite() || longitude < -180.0 || longitude > 180.0) {
+            throw BackupFormatException("$where 的经度不合法。")
+        }
+        val locationLabel = try {
+            LocationRules.normalizeLocationLabel(obj.optionalString("locationLabel", where))
+        } catch (error: IllegalArgumentException) {
+            throw BackupFormatException("$where 的位置名称不合法：${error.message}")
+        }
+        return LocationBinding(latitude = latitude, longitude = longitude, locationLabel = locationLabel)
+    }
+
+    private fun locationBindingJson(location: LocationBinding): String = buildString {
+        append('{')
+        append("\"latitude\":").append(location.latitude)
+        append(",\"longitude\":").append(location.longitude)
+        append(",\"locationLabel\":").append(location.locationLabel?.let(::jsonString) ?: "null")
+        append('}')
     }
 
     private fun categoryJson(category: Category, includeLocations: Boolean): String = buildString {

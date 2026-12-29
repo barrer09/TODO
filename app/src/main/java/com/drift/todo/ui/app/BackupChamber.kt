@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.drift.todo.data.BackupFormatException
+import com.drift.todo.domain.UncategorizedTerritory
 import com.drift.todo.ui.theme.LocalDriftPalette
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -85,7 +86,7 @@ internal fun BackupChamber(
                 .semantics {
                     contentDescription = "包含分类坐标"
                     stateDescription = if (includeLocations) {
-                        "已开启，导出文件包含分类经纬度和地名"
+                        "已开启，导出文件包含分类与${UncategorizedTerritory.NAME}经纬度和地名"
                     } else {
                         "未开启，导出文件不包含经纬度和地名"
                     }
@@ -97,7 +98,7 @@ internal fun BackupChamber(
             Column(Modifier.weight(1f).clearAndSetSemantics { }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 DriftText("包含分类坐标", size = 15, color = Ink, weight = FontWeight.Medium)
                 DriftText(
-                    "关闭时，文件里完全没有经纬度和地名；拿这样的文件导入，也不会抹掉本机分类已有的位置。",
+                    "关闭时，文件里完全没有经纬度和地名；拿这样的文件导入，也不会抹掉本机分类与${UncategorizedTerritory.NAME}已有的位置。",
                     size = 12,
                     color = Fog,
                 )
@@ -141,7 +142,7 @@ internal fun BackupChamber(
         )
         if (status != null) OperationNotice(message = status, isError = statusIsError)
         DriftText(
-            "导入时：同编号取较新；同名但编号不同的任务，也按更新时间较新者胜。被跳过的会写进报告。找不到的分类归入「随手记」。",
+            "导入时：同编号取较新；同名但编号不同的任务，也按更新时间较新者胜。被跳过的会写进报告。找不到的分类归入「${UncategorizedTerritory.NAME}」。",
             size = 12,
             color = Fog,
         )

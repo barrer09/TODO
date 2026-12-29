@@ -10,8 +10,9 @@ import com.drift.todo.data.DriftBackupCodec
 import com.drift.todo.data.DriftStore
 import com.drift.todo.data.ImportReport
 import com.drift.todo.domain.Category
-import com.drift.todo.domain.CategoryMatch
 import com.drift.todo.domain.DuplicateCategoryNameException
+import com.drift.todo.domain.LaunchTargetMatch
+import com.drift.todo.domain.LocationBinding
 import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.LocationSnapshot
 import com.drift.todo.domain.Priority
@@ -51,9 +52,10 @@ data class DriftState(
     val allTasks: List<TaskItem> = emptyList(),
     val tasks: List<TaskItem> = emptyList(),
     val categories: List<Category> = emptyList(),
+    val uncategorizedLocation: LocationBinding? = null,
     val query: TaskQuery = TaskQuery(),
     val currentLocation: LocationSnapshot? = null,
-    val nearestMatch: CategoryMatch? = null,
+    val nearestMatch: LaunchTargetMatch? = null,
     val launchCategoryId: String? = null,
     val locating: Boolean = false,
     val loading: Boolean = true,
@@ -163,6 +165,17 @@ class DriftViewModel @Inject constructor(
             emit(Result.failure(err))
         }
 
+    private val safeUncategorizedLocation = repository.uncategorizedLocation
+        .map { Result.success(it) }
+        .catch { err ->
+            if (err is CancellationException) throw err
+            emit(Result.failure(err))
+        }
+
+    private val categoryData = combine(safeCategories, safeUncategorizedLocation) { categoriesRes, uncatRes ->
+        categoriesRes to uncatRes
+    }
+
     private val safeTrash = repository.trash
         .map { Result.success(it) }
         .catch { err ->
@@ -172,18 +185,19 @@ class DriftViewModel @Inject constructor(
 
     private val field = combine(
         safeTasks,
-        safeCategories,
+        categoryData,
         query,
         operation,
         locationContext,
-    ) { tasksRes, categoriesRes, query, op, (location, handled) ->
+    ) { tasksRes, (categoriesRes, uncatRes), query, op, (location, handled) ->
         val tasks = tasksRes.getOrElse { emptyList() }
         val categories = categoriesRes.getOrElse { emptyList() }
-        val dbFailed = tasksRes.isFailure || categoriesRes.isFailure
+        val uncategorizedLocation = uncatRes.getOrNull()
+        val dbFailed = tasksRes.isFailure || categoriesRes.isFailure || uncatRes.isFailure
         val nearest = location?.let {
-            LocationRules.findNearestCategory(categories, it.latitude, it.longitude)
+            LocationRules.findNearestLaunchTarget(categories, uncategorizedLocation, it.latitude, it.longitude)
         }
-        val launchId = if (op.initialized && !handled) nearest?.category?.id else null
+        val launchId = if (op.initialized && !handled) nearest?.id else null
         val activeMessage = when {
             op.message != null -> op.message
             dbFailed && !op.dbErrorDismissed -> "本地数据库无法读取，请重启应用后重试。"
@@ -194,6 +208,7 @@ class DriftViewModel @Inject constructor(
             allTasks = tasks,
             tasks = TaskRules.filterTasks(tasks, query, System.currentTimeMillis()),
             categories = categories,
+            uncategorizedLocation = uncategorizedLocation,
             query = query,
             currentLocation = location,
             nearestMatch = nearest,
@@ -542,6 +557,13 @@ class DriftViewModel @Inject constructor(
             return
         }
         perform(completionKind = UiCompletionKind.CATEGORY_SAVED) { repository.saveCategory(category) }
+    }
+
+    fun saveUncategorizedLocation(location: LocationBinding?) {
+        markLaunchNavigationHandled()
+        perform(completionKind = UiCompletionKind.CATEGORY_SAVED) {
+            repository.saveUncategorizedLocation(location)
+        }
     }
 
     fun deleteCategory(categoryId: String) {

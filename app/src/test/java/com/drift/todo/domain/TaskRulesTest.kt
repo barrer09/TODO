@@ -15,6 +15,13 @@ class TaskRulesTest {
     }
 
     @Test
+    fun validateCategoryId_rejectsBlankAndReservedUncategorizedKey() {
+        assertEquals("work-1", TaskRules.validateCategoryId("work-1"))
+        assertThrows<IllegalArgumentException> { TaskRules.validateCategoryId("   ") }
+        assertThrows<IllegalArgumentException> { TaskRules.validateCategoryId(UncategorizedTerritory.KEY) }
+    }
+
+    @Test
     fun validateCategoryName_trimsAndChecksLength() {
         assertEquals("工作", TaskRules.validateCategoryName(" 工作 "))
         assertEquals("a".repeat(24), TaskRules.validateCategoryName("a".repeat(24)))

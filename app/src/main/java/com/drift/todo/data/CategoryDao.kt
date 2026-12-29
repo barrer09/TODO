@@ -51,4 +51,16 @@ internal interface CategoryDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM initialization_state WHERE id = 1)")
     suspend fun hasSeedMarker(): Boolean
+
+    @Query("SELECT * FROM uncategorized_location WHERE id = 1 LIMIT 1")
+    fun observeUncategorizedLocation(): Flow<UncategorizedLocationEntity?>
+
+    @Query("SELECT * FROM uncategorized_location WHERE id = 1 LIMIT 1")
+    suspend fun getUncategorizedLocation(): UncategorizedLocationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUncategorizedLocation(location: UncategorizedLocationEntity)
+
+    @Query("DELETE FROM uncategorized_location WHERE id = 1")
+    suspend fun clearUncategorizedLocation()
 }

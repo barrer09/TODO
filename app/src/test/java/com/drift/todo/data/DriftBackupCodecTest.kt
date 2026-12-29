@@ -1,9 +1,11 @@
 package com.drift.todo.data
 
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.LocationBinding
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeKind
+import com.drift.todo.domain.UncategorizedTerritory
 import java.time.LocalDate
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -122,7 +124,11 @@ class DriftBackupCodecTest {
 
     @Test
     fun whenLocationsAreExcluded_theDocumentHasOnlyItsDocumentedFields() {
-        val text = DriftBackupCodec.encode(sampleBackup(includeLocations = false))
+        val text = DriftBackupCodec.encode(
+            sampleBackup(includeLocations = false).copy(
+                uncategorizedLocation = LocationBinding(31.2304, 121.4737, "家里"),
+            ),
+        )
 
         val keys = Regex("\"([A-Za-z]+)\"\\s*:").findAll(text).map { it.groupValues[1] }.toSet()
 
@@ -179,7 +185,8 @@ class DriftBackupCodecTest {
 
     @Test
     fun decode_rejectsABackupFromANewerAppVersion() {
-        val newer = "{\"format\":\"drift.export\",\"schemaVersion\":3,\"exportedAt\":0," +
+        val newerVersion = DriftBackupCodec.SCHEMA_VERSION + 1
+        val newer = "{\"format\":\"drift.export\",\"schemaVersion\":$newerVersion,\"exportedAt\":0," +
             "\"includeLocations\":false,\"categories\":[],\"tasks\":[]}"
 
         assertRejects("升级") { DriftBackupCodec.decode(newer) }
@@ -239,6 +246,28 @@ class DriftBackupCodecTest {
     }
 
     @Test
+    fun decode_aSchemaTwoBackup_hasNoUncategorizedLocationYet() {
+        val text = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":true," +
+            "\"categories\":[],\"tasks\":[{\"id\":\"t\",\"title\":\"x\",\"priority\":\"NORMAL\"," +
+            "\"createdAt\":0,\"updatedAt\":0,\"isAllDay\":false,\"timeKind\":\"PLAN\",\"isFog\":true}]}"
+
+        val decoded = DriftBackupCodec.decode(text)
+
+        assertNull(decoded.uncategorizedLocation)
+        assertTrue(decoded.tasks.single().isFog)
+        assertTrue(DriftBackupCodec.encode(decoded).contains("\"schemaVersion\": ${DriftBackupCodec.SCHEMA_VERSION}"))
+    }
+
+    @Test
+    fun decode_rejectsReservedUncategorizedCategoryId() {
+        val text = "{\"format\":\"drift.export\",\"schemaVersion\":${DriftBackupCodec.SCHEMA_VERSION},\"exportedAt\":0," +
+            "\"includeLocations\":false,\"categories\":[{\"id\":\"${UncategorizedTerritory.KEY}\",\"name\":\"冲突分类\"," +
+            "\"color\":1,\"symbol\":\"○\",\"sortOrder\":0}],\"tasks\":[]}"
+
+        assertRejects("保留编号") { DriftBackupCodec.decode(text) }
+    }
+
+    @Test
     fun reportSummary_namesTheSkippedCountAndTitles() {
         val report = ImportReport(
             categoriesLinked = 1,
@@ -260,7 +289,8 @@ class DriftBackupCodecTest {
 
     @Test
     fun decode_rejectsOutOfRangeDatesFloatsAndInvalidNumbers() {
-        val extremeDueDay = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":false," +
+        val v = DriftBackupCodec.SCHEMA_VERSION
+        val extremeDueDay = "{\"format\":\"drift.export\",\"schemaVersion\":$v,\"exportedAt\":0,\"includeLocations\":false," +
             "\"categories\":[],\"tasks\":[{\"id\":\"t\",\"title\":\"越界\",\"priority\":\"NORMAL\"," +
             "\"createdAt\":0,\"updatedAt\":0,\"dueDay\":999999999999,\"isAllDay\":true,\"timeKind\":\"DEADLINE\"}]}"
         assertRejects("dueDay") { DriftBackupCodec.decode(extremeDueDay) }
@@ -273,12 +303,12 @@ class DriftBackupCodecTest {
             "\"includeLocations\":false,\"categories\":[],\"tasks\":[]}"
         assertRejects("整数") { DriftBackupCodec.decode(floatSchema) }
 
-        val infinityUpdated = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":false," +
+        val infinityUpdated = "{\"format\":\"drift.export\",\"schemaVersion\":$v,\"exportedAt\":0,\"includeLocations\":false," +
             "\"categories\":[],\"tasks\":[{\"id\":\"t\",\"title\":\"x\",\"priority\":\"NORMAL\"," +
             "\"createdAt\":0,\"updatedAt\":1e999,\"isAllDay\":false,\"timeKind\":\"PLAN\"}]}"
         assertRejects("超出了范围") { DriftBackupCodec.decode(infinityUpdated) }
 
-        val badUnicode = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":false," +
+        val badUnicode = "{\"format\":\"drift.export\",\"schemaVersion\":$v,\"exportedAt\":0,\"includeLocations\":false," +
             "\"categories\":[],\"tasks\":[{\"id\":\"t\",\"title\":\"\\u+001\",\"priority\":\"NORMAL\"," +
             "\"createdAt\":0,\"updatedAt\":0,\"isAllDay\":false,\"timeKind\":\"PLAN\"}]}"
         assertRejects("转义") { DriftBackupCodec.decode(badUnicode) }
@@ -286,7 +316,7 @@ class DriftBackupCodecTest {
 
     @Test
     fun decode_normalizesCategoryLocationLabelAndDropsOrphanLabelWithoutCoords() {
-        val text = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":true," +
+        val text = "{\"format\":\"drift.export\",\"schemaVersion\":${DriftBackupCodec.SCHEMA_VERSION},\"exportedAt\":0,\"includeLocations\":true," +
             "\"categories\":[" +
             "{\"id\":\"c1\",\"name\":\"甲\",\"color\":1,\"symbol\":\"○\",\"sortOrder\":0,\"latitude\":31.2,\"longitude\":121.4,\"locationLabel\":\"  张江  \"}," +
             "{\"id\":\"c2\",\"name\":\"乙\",\"color\":2,\"symbol\":\"△\",\"sortOrder\":1,\"latitude\":null,\"longitude\":null,\"locationLabel\":\"孤立标签\"}" +
@@ -299,12 +329,51 @@ class DriftBackupCodecTest {
 
     @Test
     fun decode_rejectsTwoCategoriesWithTheSameNormalizedName() {
-        val text = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":false," +
+        val text = "{\"format\":\"drift.export\",\"schemaVersion\":${DriftBackupCodec.SCHEMA_VERSION},\"exportedAt\":0,\"includeLocations\":false," +
             "\"categories\":[" +
             "{\"id\":\"c1\",\"name\":\"Work\",\"color\":1,\"symbol\":\"o\",\"sortOrder\":0}," +
             "{\"id\":\"c2\",\"name\":\" work \",\"color\":2,\"symbol\":\"o\",\"sortOrder\":1}" +
             "],\"tasks\":[]}"
         assertRejects("同名") { DriftBackupCodec.decode(text) }
+    }
+
+    @Test
+    fun encodeThenDecode_roundTripsUncategorizedLocationOnlyWhenLocationsIncluded() {
+        val uncat = LocationBinding(latitude = 31.2304, longitude = 121.4737, locationLabel = "  家里  ")
+        val withLocations = sampleBackup(includeLocations = true).copy(uncategorizedLocation = uncat)
+        val encodedWith = DriftBackupCodec.encode(withLocations)
+        assertTrue(encodedWith.contains("\"schemaVersion\": ${DriftBackupCodec.SCHEMA_VERSION}"))
+        assertTrue(encodedWith.contains("\"uncategorizedLocation\""))
+        val decodedWith = DriftBackupCodec.decode(encodedWith)
+        assertEquals("家里", decodedWith.uncategorizedLocation?.locationLabel)
+        assertEquals(31.2304, decodedWith.uncategorizedLocation!!.latitude, 0.0)
+        assertEquals(121.4737, decodedWith.uncategorizedLocation!!.longitude, 0.0)
+
+        val withoutLocations = sampleBackup(includeLocations = false).copy(uncategorizedLocation = uncat)
+        val encodedWithout = DriftBackupCodec.encode(withoutLocations)
+        assertFalse(encodedWithout.contains("uncategorizedLocation"))
+        assertFalse(encodedWithout.contains("31.2304"))
+        assertFalse(encodedWithout.contains("家里"))
+        assertNull(DriftBackupCodec.decode(encodedWithout).uncategorizedLocation)
+    }
+
+    @Test
+    fun decode_rejectsInvalidUncategorizedLocation() {
+        val v = DriftBackupCodec.SCHEMA_VERSION
+        val missingLon = "{\"format\":\"drift.export\",\"schemaVersion\":$v,\"exportedAt\":0,\"includeLocations\":true," +
+            "\"uncategorizedLocation\":{\"latitude\":31.2,\"longitude\":null,\"locationLabel\":\"家\"}," +
+            "\"categories\":[],\"tasks\":[]}"
+        assertRejects("longitude") { DriftBackupCodec.decode(missingLon) }
+
+        val outOfRangeLat = "{\"format\":\"drift.export\",\"schemaVersion\":$v,\"exportedAt\":0,\"includeLocations\":true," +
+            "\"uncategorizedLocation\":{\"latitude\":95.0,\"longitude\":121.4}," +
+            "\"categories\":[],\"tasks\":[]}"
+        assertRejects("纬度") { DriftBackupCodec.decode(outOfRangeLat) }
+
+        val notAnObject = "{\"format\":\"drift.export\",\"schemaVersion\":$v,\"exportedAt\":0,\"includeLocations\":true," +
+            "\"uncategorizedLocation\":\"bad\"," +
+            "\"categories\":[],\"tasks\":[]}"
+        assertRejects("不是 JSON 对象") { DriftBackupCodec.decode(notAnObject) }
     }
 
     private fun assertRejects(fragment: String, block: () -> Unit) {

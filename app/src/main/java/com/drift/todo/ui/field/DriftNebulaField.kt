@@ -61,6 +61,7 @@ import com.drift.todo.domain.FogRules
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeRules
+import com.drift.todo.domain.UncategorizedTerritory
 import com.drift.todo.ui.semantics.DriftSemantics
 import com.drift.todo.ui.theme.DriftPalette
 import com.drift.todo.ui.theme.LocalDriftPalette
@@ -71,7 +72,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.android.awaitFrame
 
-internal const val UncategorizedOrbKey = "__uncategorized__"
+internal const val UncategorizedOrbKey = UncategorizedTerritory.KEY
 
 internal object DriftMotionConfig {
     @Volatile
@@ -158,8 +159,8 @@ fun DriftNebulaField(
             add(
                 OrbSpec(
                     key = UncategorizedOrbKey,
-                    name = "随手记",
-                    symbol = "◇",
+                    name = UncategorizedTerritory.NAME,
+                    symbol = UncategorizedTerritory.SYMBOL,
                     color = palette.info,
                     count = uncategorized.count { !FogRules.isFoggy(it, fogNow) },
                     highCount = uncategorized.count {
@@ -710,7 +711,7 @@ private fun TaskBubbleLayer(
             val currentOnDragEnd by rememberUpdatedState(onDragEnd)
             val currentOnDragCancel by rememberUpdatedState(onDragCancel)
             val dueLabel = TimeRules.dueShortLabel(task, zone)
-            val categoryName = categories.firstOrNull { it.id == task.categoryId }?.name ?: "随手记"
+            val categoryName = categories.firstOrNull { it.id == task.categoryId }?.name ?: UncategorizedTerritory.NAME
 
             var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
             val pillShape = RoundedCornerShape(999.dp)

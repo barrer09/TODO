@@ -29,6 +29,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.drift.todo.data.TRASH_RETENTION_DAYS
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.TrashedTask
+import com.drift.todo.domain.UncategorizedTerritory
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -87,7 +88,7 @@ internal fun DriftTrashPage(
             OperationNotice(message, isError)
             DriftText(
                 "删除的任务在这里保留 $TRASH_RETENTION_DAYS 天。找回后回到原来的领域与时间；" +
-                    "领域如果已经不在了，就回到「随手记」。",
+                    "领域如果已经不在了，就回到「${UncategorizedTerritory.NAME}」。",
                 size = 13,
                 color = Fog,
             )
@@ -96,7 +97,7 @@ internal fun DriftTrashPage(
             } else {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(entries, key = { it.task.id }) { entry ->
-                        val categoryName = categories.firstOrNull { it.id == entry.task.categoryId }?.name ?: "随手记"
+                        val categoryName = categories.firstOrNull { it.id == entry.task.categoryId }?.name ?: UncategorizedTerritory.NAME
                         TrashTaskRow(
                             entry = entry,
                             categoryName = categoryName,

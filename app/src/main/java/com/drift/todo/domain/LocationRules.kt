@@ -8,6 +8,7 @@ import kotlin.math.sqrt
 
 object LocationRules {
     const val CATEGORY_LOCATION_RADIUS_METERS: Double = 2_000.0
+    const val UNCATEGORIZED_KEY: String = UncategorizedTerritory.KEY
     private const val EARTH_RADIUS_METERS: Double = 6_371_000.0
     private const val MAX_LOCATION_LABEL_LENGTH: Int = 48
 
@@ -20,12 +21,22 @@ object LocationRules {
             longitude in -180.0..180.0
     }
 
-    fun validateCoordinates(latitude: Double?, longitude: Double?): Pair<Double, Double>? {
-        if (latitude == null && longitude == null) return null
-        require(latitude != null && longitude != null) { "Latitude and longitude must both be provided" }
+    fun validateCoordinates(latitude: Double, longitude: Double): Pair<Double, Double> {
         require(latitude.isFinite() && latitude in -90.0..90.0) { "Latitude must be between -90 and 90" }
         require(longitude.isFinite() && longitude in -180.0..180.0) { "Longitude must be between -180 and 180" }
         return latitude to longitude
+    }
+
+    fun validateCoordinates(latitude: Double?, longitude: Double?): Pair<Double, Double>? {
+        if (latitude == null && longitude == null) return null
+        require(latitude != null && longitude != null) { "Latitude and longitude must both be provided" }
+        return validateCoordinates(latitude, longitude)
+    }
+
+    fun validateLocationBinding(location: LocationBinding): LocationBinding {
+        val (lat, lon) = validateCoordinates(location.latitude, location.longitude)
+        val label = normalizeLocationLabel(location.locationLabel)
+        return LocationBinding(latitude = lat, longitude = lon, locationLabel = label)
     }
 
     fun normalizeLocationLabel(label: String?): String? {
@@ -74,6 +85,35 @@ object LocationRules {
             }
         }
         return bestMatch
+    }
+
+    fun findNearestLaunchTarget(
+        categories: List<Category>,
+        uncategorizedLocation: LocationBinding?,
+        latitude: Double,
+        longitude: Double,
+        maxDistanceMeters: Double = CATEGORY_LOCATION_RADIUS_METERS,
+    ): LaunchTargetMatch? {
+        if (!latitude.isFinite() || !longitude.isFinite()) return null
+        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return null
+
+        val nearestCategory = findNearestCategory(categories, latitude, longitude, maxDistanceMeters)
+        val uncatMatch = uncategorizedLocation
+            ?.takeIf { isValidCoordinates(it.latitude, it.longitude) }
+            ?.let { binding ->
+                val distance = distanceMeters(latitude, longitude, binding.latitude, binding.longitude)
+                if (distance <= maxDistanceMeters) {
+                    LaunchTargetMatch.uncategorized(binding, distance)
+                } else {
+                    null
+                }
+            }
+
+        return when {
+            nearestCategory == null -> uncatMatch
+            uncatMatch != null && uncatMatch.distanceMeters < nearestCategory.distanceMeters -> uncatMatch
+            else -> LaunchTargetMatch.ofCategory(nearestCategory.category, nearestCategory.distanceMeters)
+        }
     }
 
     fun formatDistance(meters: Double): String = if (meters < 1_000.0) {

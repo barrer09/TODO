@@ -14,7 +14,7 @@
 
 - [ ] 运行 `.\gradlew.bat :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease` 全部通过（Lint 0 error）。
 - [ ] 运行 `.\build.cmd`（`:app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest`）全绿。
-- [ ] 运行仪器测试（含 Room 全部迁移链 `v1→v2→v3→v4→v5`、回收站、备份导出导入、雾规则、语义契约、50 任务不堆叠与逾期冗余编码），日志记录 `OK (N tests)` 且 0 失败。
+- [ ] 运行仪器测试（含 Room 全部迁移链 `v1→v2→v3→v4→v5→v6`、回收站、备份导出导入、雾规则、语义契约、50 任务不堆叠与逾期冗余编码），日志记录 `OK (N tests)` 且 0 失败。
 - [ ] 运行 `git diff --check` 无空白/格式错误。
 
 ## 3. 权限与隐私一致性

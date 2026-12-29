@@ -3,6 +3,7 @@ package com.drift.todo.data
 import androidx.room.withTransaction
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.DuplicateCategoryNameException
+import com.drift.todo.domain.LocationBinding
 import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
@@ -23,6 +24,7 @@ interface DriftStore {
     val tasks: Flow<List<TaskItem>>
     val categories: Flow<List<Category>>
     val trash: Flow<List<TrashedTask>>
+    val uncategorizedLocation: Flow<LocationBinding?>
 
     suspend fun initialize()
     suspend fun saveTask(task: TaskItem)
@@ -33,6 +35,7 @@ interface DriftStore {
     suspend fun setFog(id: String, fog: Boolean, now: Long): Boolean
     suspend fun saveCategory(category: Category)
     suspend fun deleteCategory(id: String)
+    suspend fun saveUncategorizedLocation(location: LocationBinding?)
     suspend fun exportBackup(includeLocations: Boolean, now: Long = System.currentTimeMillis()): DriftBackup
     suspend fun importBackup(backup: DriftBackup): ImportReport
 }
@@ -50,6 +53,9 @@ class DriftRepository(private val db: DriftDatabase) : DriftStore {
     override val trash: Flow<List<TrashedTask>> = db.trashDao().observeAll().map { entities ->
         entities.map(DeletedTaskEntity::toTrashedTask)
     }
+
+    override val uncategorizedLocation: Flow<LocationBinding?> =
+        db.categoryDao().observeUncategorizedLocation().map { entity -> entity?.toDomain() }
 
     /** Seeds on the first initialization only; deleting default categories is permanent. */
     override suspend fun initialize() {
@@ -168,10 +174,12 @@ class DriftRepository(private val db: DriftDatabase) : DriftStore {
     }
 
     override suspend fun saveCategory(category: Category) {
+        val id = TaskRules.validateCategoryId(category.id)
         val name = TaskRules.validateCategoryName(category.name)
         val coords = LocationRules.validateCoordinates(category.latitude, category.longitude)
         val locationLabel = if (coords != null) LocationRules.normalizeLocationLabel(category.locationLabel) else null
         val validated = category.copy(
+            id = id,
             name = name,
             latitude = coords?.first,
             longitude = coords?.second,
@@ -206,6 +214,23 @@ class DriftRepository(private val db: DriftDatabase) : DriftStore {
         }
     }
 
+    override suspend fun saveUncategorizedLocation(location: LocationBinding?) {
+        val validated = location?.let(LocationRules::validateLocationBinding)
+        db.withTransaction {
+            if (validated == null) {
+                db.categoryDao().clearUncategorizedLocation()
+            } else {
+                db.categoryDao().upsertUncategorizedLocation(
+                    UncategorizedLocationEntity(
+                        latitude = validated.latitude,
+                        longitude = validated.longitude,
+                        locationLabel = validated.locationLabel,
+                    ),
+                )
+            }
+        }
+    }
+
     /** Reads the whole library in one transaction: a backup never sees a half-applied change. */
     override suspend fun exportBackup(
         includeLocations: Boolean,
@@ -220,6 +245,11 @@ class DriftRepository(private val db: DriftDatabase) : DriftStore {
                 if (includeLocations) category else category.copy(latitude = null, longitude = null, locationLabel = null)
             },
             tasks = db.taskDao().getAll().map(TaskEntity::toDomain),
+            uncategorizedLocation = if (includeLocations) {
+                db.categoryDao().getUncategorizedLocation()?.toDomain()
+            } else {
+                null
+            },
         )
     }
 
@@ -232,7 +262,14 @@ class DriftRepository(private val db: DriftDatabase) : DriftStore {
      *   with the larger `updatedAt` wins; the other is counted as skipped and named in the
      *   report. A timestamp tie is a skip too, which makes importing the same file twice safe.
      */
-    override suspend fun importBackup(backup: DriftBackup): ImportReport = db.withTransaction {
+    override suspend fun importBackup(backup: DriftBackup): ImportReport {
+        backup.categories.forEach { TaskRules.validateCategoryId(it.id) }
+        val validatedUncategorizedLocation = if (backup.includeLocations && backup.uncategorizedLocation != null) {
+            LocationRules.validateLocationBinding(backup.uncategorizedLocation)
+        } else {
+            null
+        }
+        return db.withTransaction {
         var categoriesAdded = 0
         var categoriesUpdated = 0
         var categoriesLinked = 0
@@ -420,6 +457,16 @@ class DriftRepository(private val db: DriftDatabase) : DriftStore {
             }
         }
 
+        if (validatedUncategorizedLocation != null) {
+            db.categoryDao().upsertUncategorizedLocation(
+                UncategorizedLocationEntity(
+                    latitude = validatedUncategorizedLocation.latitude,
+                    longitude = validatedUncategorizedLocation.longitude,
+                    locationLabel = validatedUncategorizedLocation.locationLabel,
+                ),
+            )
+        }
+
         ImportReport(
             categoriesAdded = categoriesAdded,
             categoriesUpdated = categoriesUpdated,
@@ -429,6 +476,7 @@ class DriftRepository(private val db: DriftDatabase) : DriftStore {
             tasksSkipped = tasksSkipped,
             skippedTaskTitles = skippedTaskTitles,
         )
+        }
     }
 
     private fun titleKey(title: String): String = title.trim().lowercase(Locale.ROOT)

@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.LandingPoint
+import com.drift.todo.domain.LocationBinding
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeRules
@@ -661,6 +662,141 @@ class DriftUiTest {
             assertNotNull(saved)
             assertFalse("Passively drifted task must not be locked into manual isFog=true", saved!!.isFog)
             assertTrue(saved!!.isAllDay)
+        }
+    }
+
+    @Test
+    fun categoryStudio_editsAndClearsUncategorizedLocation() {
+        var uncatLocation by mutableStateOf<LocationBinding?>(null)
+        var saveCalls = 0
+        var selectedUncategorized = false
+        compose.setContent {
+            DriftTheme {
+                CategoryStudio(
+                    categories = emptyList(),
+                    tasks = listOf(
+                        TaskItem(id = "u1", title = "随手记的事", createdAt = 1L, updatedAt = 1L),
+                    ),
+                    busy = false,
+                    uncategorizedLocation = uncatLocation,
+                    onSelect = { id, uncategorized ->
+                        if (id == null && uncategorized) selectedUncategorized = true
+                    },
+                    onSave = { _, _ -> },
+                    onSaveUncategorizedLocation = { binding, reset ->
+                        saveCalls++
+                        uncatLocation = binding
+                        reset()
+                    },
+                    onDelete = { _, _ -> },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        // Duplicate top button "○ 未分类" was removed in favor of the counted "◇ 随手记 · N" row.
+        compose.onNodeWithText("○ 未分类").assertDoesNotExist()
+        compose.onNodeWithText("◇ 随手记 · 1").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.runOnIdle { assertTrue(selectedUncategorized) }
+
+        compose.onNodeWithContentDescription("编辑随手记定位").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("编辑「随手记」定位").apply {
+            performScrollTo()
+            assertIsDisplayed()
+        }
+        compose.onNodeWithText("手动坐标").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithContentDescription("纬度 -90~90").apply {
+            performScrollTo()
+            performTextInput("31.2304")
+        }
+        compose.onNodeWithContentDescription("经度 -180~180").apply {
+            performScrollTo()
+            performTextInput("121.4737")
+        }
+        compose.onNodeWithContentDescription("位置名称（可选，如：公司 / 家）").apply {
+            performScrollTo()
+            performTextInput("家里")
+        }
+        clickWhenEnabled("保存定位")
+
+        compose.runOnIdle {
+            assertEquals(1, saveCalls)
+            assertEquals(LocationBinding(31.2304, 121.4737, "家里"), uncatLocation)
+        }
+        compose.onNodeWithText("📍 家里").apply {
+            performScrollTo()
+            assertIsDisplayed()
+        }
+
+        compose.onNodeWithContentDescription("编辑随手记定位").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithContentDescription("清除领域定位").apply {
+            performScrollTo()
+            performClick()
+        }
+        clickWhenEnabled("保存定位")
+
+        compose.runOnIdle {
+            assertEquals(2, saveCalls)
+            assertNull(uncatLocation)
+        }
+    }
+
+    @Test
+    fun categoryStudio_uncategorizedLocationInvalidCoordinatesBlockSaveAndReopenInputs() {
+        var saveCalls = 0
+        compose.setContent {
+            DriftTheme {
+                CategoryStudio(
+                    categories = emptyList(),
+                    tasks = emptyList(),
+                    busy = false,
+                    onSelect = { _, _ -> },
+                    onSave = { _, _ -> },
+                    onSaveUncategorizedLocation = { _, _ -> saveCalls++ },
+                    onDelete = { _, _ -> },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("编辑随手记定位").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("手动坐标").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithContentDescription("纬度 -90~90").apply {
+            performScrollTo()
+            performTextInput("999")
+        }
+        compose.onNodeWithText("收起坐标").apply {
+            performScrollTo()
+            performClick()
+        }
+        clickWhenEnabled("保存定位")
+
+        compose.runOnIdle { assertEquals(0, saveCalls) }
+        compose.onNodeWithText("请输入有效坐标（纬度 -90~90，经度 -180~180）").apply {
+            performScrollTo()
+            assertIsDisplayed()
+        }
+        compose.onNodeWithContentDescription("纬度 -90~90").apply {
+            performScrollTo()
+            assertIsDisplayed()
         }
     }
 }

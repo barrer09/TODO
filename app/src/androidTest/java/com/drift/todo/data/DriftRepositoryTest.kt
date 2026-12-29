@@ -8,9 +8,11 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.LocationBinding
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeKind
+import com.drift.todo.domain.UncategorizedTerritory
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -21,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -208,7 +211,7 @@ class DriftRepositoryTest {
 
         // The database is now version 3, so this v1 file has to walk the whole chain.
         val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
-            .addMigrations(DriftDatabase.MIGRATION_1_2, DriftDatabase.MIGRATION_2_3, DriftDatabase.MIGRATION_3_4, DriftDatabase.MIGRATION_4_5)
+            .addMigrations(DriftDatabase.MIGRATION_1_2, DriftDatabase.MIGRATION_2_3, DriftDatabase.MIGRATION_3_4, DriftDatabase.MIGRATION_4_5, DriftDatabase.MIGRATION_5_6)
             .build()
         try {
             val migratedRepo = DriftRepository(migratedDb)
@@ -286,7 +289,7 @@ class DriftRepositoryTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
-            .addMigrations(DriftDatabase.MIGRATION_2_3, DriftDatabase.MIGRATION_3_4, DriftDatabase.MIGRATION_4_5)
+            .addMigrations(DriftDatabase.MIGRATION_2_3, DriftDatabase.MIGRATION_3_4, DriftDatabase.MIGRATION_4_5, DriftDatabase.MIGRATION_5_6)
             .build()
         try {
             val migratedRepo = DriftRepository(migratedDb)
@@ -443,7 +446,7 @@ class DriftRepositoryTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
-            .addMigrations(DriftDatabase.MIGRATION_3_4, DriftDatabase.MIGRATION_4_5)
+            .addMigrations(DriftDatabase.MIGRATION_3_4, DriftDatabase.MIGRATION_4_5, DriftDatabase.MIGRATION_5_6)
             .build()
         try {
             val migratedRepo = DriftRepository(migratedDb)
@@ -752,7 +755,7 @@ class DriftRepositoryTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
-            .addMigrations(DriftDatabase.MIGRATION_4_5)
+            .addMigrations(DriftDatabase.MIGRATION_4_5, DriftDatabase.MIGRATION_5_6)
             .build()
         try {
             val migratedRepo = DriftRepository(migratedDb)
@@ -926,6 +929,181 @@ class DriftRepositoryTest {
         assertEquals(2, report.categoriesLinked)
         // The incoming task follows the surviving owner of the name it asked for.
         assertEquals("cat-1", repository.tasks.first().first { it.id == "t-2" }.categoryId)
+    }
+
+    @Test
+    fun saveUncategorizedLocationRoundTripsAndClears() = runTest {
+        assertNull(repository.uncategorizedLocation.first())
+        repository.saveUncategorizedLocation(LocationBinding(31.2304, 121.4737, "  家里  "))
+        val saved = repository.uncategorizedLocation.first()
+        assertEquals(31.2304, saved!!.latitude, 0.0001)
+        assertEquals(121.4737, saved.longitude, 0.0001)
+        assertEquals("家里", saved.locationLabel)
+
+        repository.saveUncategorizedLocation(null)
+        assertNull(repository.uncategorizedLocation.first())
+    }
+
+    @Test
+    fun invalidCoordinatesAndReservedCategoryIdThrowWithoutClearingExistingLocations() = runTest {
+        val localUncat = LocationBinding(31.2304, 121.4737, "家里")
+        repository.saveUncategorizedLocation(localUncat)
+
+        assertThrowsIllegalArgument {
+            repository.saveUncategorizedLocation(LocationBinding(95.0, 121.4737, "越界纬度"))
+        }
+        assertThrowsIllegalArgument {
+            repository.saveUncategorizedLocation(LocationBinding(Double.NaN, 121.4737, "非数字"))
+        }
+        assertEquals(localUncat, repository.uncategorizedLocation.first())
+
+        val locatedCategory = Category(
+            id = "cat-loc",
+            name = "公司",
+            color = 0xFF8587FFL,
+            symbol = "◈",
+            latitude = 31.2304,
+            longitude = 121.4737,
+            locationLabel = "张江",
+        )
+        repository.saveCategory(locatedCategory)
+        assertThrowsIllegalArgument {
+            repository.saveCategory(locatedCategory.copy(latitude = 31.2304, longitude = null))
+        }
+        assertThrowsIllegalArgument {
+            repository.saveCategory(locatedCategory.copy(latitude = 99.0, longitude = 121.4737))
+        }
+        val storedCat = repository.categories.first().single { it.id == "cat-loc" }
+        assertEquals(31.2304, storedCat.latitude!!, 0.0001)
+        assertEquals(121.4737, storedCat.longitude!!, 0.0001)
+        assertEquals("张江", storedCat.locationLabel)
+
+        val reservedCategory = Category(
+            id = UncategorizedTerritory.KEY,
+            name = "非法保留名",
+            color = 0xFF8587FFL,
+            symbol = "◈",
+        )
+        assertThrowsIllegalArgument { repository.saveCategory(reservedCategory) }
+        assertThrowsIllegalArgument {
+            repository.importBackup(
+                DriftBackup(
+                    exportedAt = 1L,
+                    includeLocations = false,
+                    categories = listOf(reservedCategory),
+                    tasks = emptyList(),
+                ),
+            )
+        }
+        assertTrue(repository.categories.first().none { it.id == UncategorizedTerritory.KEY })
+    }
+
+    private suspend fun assertThrowsIllegalArgument(block: suspend () -> Unit) {
+        try {
+            block()
+            fail("Expected IllegalArgumentException")
+        } catch (_: IllegalArgumentException) {
+            // Expected.
+        }
+    }
+
+    @Test
+    fun uncategorizedLocationFollowsBackupIncludeLocationsSemantics() = runTest {
+        val local = LocationBinding(31.2304, 121.4737, "家里")
+        repository.saveUncategorizedLocation(local)
+
+        val withoutLocations = repository.exportBackup(includeLocations = false)
+        assertNull(withoutLocations.uncategorizedLocation)
+        repository.importBackup(withoutLocations)
+        assertEquals(local, repository.uncategorizedLocation.first())
+
+        val olderWithLocations = repository.exportBackup(includeLocations = true).copy(uncategorizedLocation = null)
+        repository.importBackup(olderWithLocations)
+        assertEquals(local, repository.uncategorizedLocation.first())
+
+        val withLocations = repository.exportBackup(includeLocations = true)
+        assertEquals(local, withLocations.uncategorizedLocation)
+
+        val freshDb = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext<Context>(), DriftDatabase::class.java,
+        ).build()
+        try {
+            val fresh = DriftRepository(freshDb)
+            fresh.importBackup(withLocations)
+            assertEquals(local, fresh.uncategorizedLocation.first())
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
+    fun migration5To6_addsUncategorizedLocationTableAndKeepsExistingData() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration-5-6-${UUID.randomUUID()}.db"
+        val helperConfig = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(5) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `categories` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                            "`normalizedName` TEXT NOT NULL, `color` INTEGER NOT NULL, `symbol` TEXT NOT NULL, " +
+                            "`sortOrder` INTEGER NOT NULL, `latitude` REAL, `longitude` REAL, `locationLabel` TEXT, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                    db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_categories_normalizedName` ON `categories` (`normalizedName`)")
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `tasks` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`notes` TEXT NOT NULL, `categoryId` TEXT, `priority` TEXT NOT NULL, `dueAt` INTEGER, " +
+                            "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `completedAt` INTEGER, " +
+                            "`dueDay` INTEGER, `isAllDay` INTEGER NOT NULL DEFAULT 0, " +
+                            "`timeKind` TEXT NOT NULL DEFAULT 'PLAN', `isFog` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`), " +
+                            "FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_categoryId` ON `tasks` (`categoryId`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_completedAt` ON `tasks` (`completedAt`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_dueAt` ON `tasks` (`dueAt`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_dueDay` ON `tasks` (`dueDay`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_createdAt` ON `tasks` (`createdAt`)")
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `deleted_tasks` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                            "`notes` TEXT NOT NULL, `categoryId` TEXT, `priority` TEXT NOT NULL, `dueAt` INTEGER, " +
+                            "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `completedAt` INTEGER, " +
+                            "`dueDay` INTEGER, `isAllDay` INTEGER NOT NULL DEFAULT 0, " +
+                            "`timeKind` TEXT NOT NULL DEFAULT 'PLAN', `isFog` INTEGER NOT NULL DEFAULT 0, `deletedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), " +
+                            "FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_deleted_tasks_categoryId` ON `deleted_tasks` (`categoryId`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_deleted_tasks_deletedAt` ON `deleted_tasks` (`deletedAt`)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `initialization_state` (`id` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                    db.execSQL("INSERT INTO `categories` VALUES ('c1', '工作', '工作', 4286941183, '◈', 0, NULL, NULL, NULL)")
+                    db.execSQL(
+                        "INSERT INTO `tasks` VALUES ('t1', '随手记任务', '备注', NULL, 'NORMAL', NULL, 10, 10, NULL, " +
+                            "NULL, 0, 'PLAN', 0)",
+                    )
+                    db.execSQL("INSERT INTO `initialization_state` VALUES (1)")
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+        FrameworkSQLiteOpenHelperFactory().create(helperConfig).use { helper ->
+            helper.writableDatabase.version
+        }
+
+        val migratedDb = Room.databaseBuilder(context, DriftDatabase::class.java, dbName)
+            .addMigrations(DriftDatabase.MIGRATION_5_6)
+            .build()
+        try {
+            val migratedRepo = DriftRepository(migratedDb)
+            assertEquals("t1", migratedRepo.tasks.first().single().id)
+            assertNull(migratedRepo.uncategorizedLocation.first())
+
+            migratedRepo.saveUncategorizedLocation(LocationBinding(39.9042, 116.4074, "北京"))
+            assertEquals("北京", migratedRepo.uncategorizedLocation.first()?.locationLabel)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
     }
 
     private fun task(

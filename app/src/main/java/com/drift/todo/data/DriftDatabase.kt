@@ -14,8 +14,14 @@ import java.time.Instant
 import java.time.ZoneId
 
 @Database(
-    entities = [TaskEntity::class, CategoryEntity::class, SeedMarkerEntity::class, DeletedTaskEntity::class],
-    version = 5,
+    entities = [
+        TaskEntity::class,
+        CategoryEntity::class,
+        SeedMarkerEntity::class,
+        DeletedTaskEntity::class,
+        UncategorizedLocationEntity::class,
+    ],
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(DriftConverters::class)
@@ -91,11 +97,25 @@ abstract class DriftDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds optional location binding storage for uncategorized tasks ("随手记"). */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `uncategorized_location` (" +
+                        "`id` INTEGER NOT NULL, " +
+                        "`latitude` REAL NOT NULL, " +
+                        "`longitude` REAL NOT NULL, " +
+                        "`locationLabel` TEXT, " +
+                        "PRIMARY KEY(`id`))",
+                )
+            }
+        }
+
         fun create(context: Context): DriftDatabase = Room.databaseBuilder(
             context.applicationContext,
             DriftDatabase::class.java,
             "drift.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
     }
 }
 

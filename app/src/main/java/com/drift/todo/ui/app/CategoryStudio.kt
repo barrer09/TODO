@@ -24,9 +24,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.LocationBinding
 import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.LocationSnapshot
 import com.drift.todo.domain.TaskItem
+import com.drift.todo.domain.UncategorizedTerritory
 import com.drift.todo.presentation.LocationPickEvent
 import com.drift.todo.ui.theme.LocalDriftPalette
 import java.util.UUID
@@ -42,6 +44,7 @@ internal fun CategoryStudio(
     isError: Boolean = false,
     selectionEnabled: Boolean = true,
     currentLocation: LocationSnapshot? = null,
+    uncategorizedLocation: LocationBinding? = null,
     locating: Boolean = false,
     pendingLocationPick: LocationPickEvent? = null,
     resetSignal: Long = 0L,
@@ -49,6 +52,7 @@ internal fun CategoryStudio(
     onConsumeLocationPick: (Long) -> Unit = {},
     onSelect: (String?, Boolean) -> Unit,
     onSave: (Category, () -> Unit) -> Unit,
+    onSaveUncategorizedLocation: (LocationBinding?, () -> Unit) -> Unit = { _, _ -> },
     onDelete: (String, () -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -67,7 +71,8 @@ internal fun CategoryStudio(
     var locationHint by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val editing = categories.firstOrNull { it.id == editingId }
+    val editingUncategorized = editingId == UncategorizedTerritory.KEY
+    val editing = if (editingUncategorized) null else categories.firstOrNull { it.id == editingId }
     val deleted = categories.firstOrNull { it.id == confirmDeleteId }
     val syncManualCoordinates: (String, String) -> Unit = { rawLat, rawLon ->
         latInput = rawLat
@@ -147,10 +152,7 @@ internal fun CategoryStudio(
         OperationNotice(message, isError)
         DriftText("生活不止一种轨道。", size = 25)
         if (selectionEnabled) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OrbitAction("全部领域", { onSelect(null, false) }, Modifier.weight(1f), enabled = !busy)
-                OrbitAction("○ 未分类", { onSelect(null, true) }, Modifier.weight(1f), enabled = !busy)
-            }
+            OrbitAction("全部领域", { onSelect(null, false) }, Modifier.fillMaxWidth(), enabled = !busy)
         } else {
             DriftText("建立或修改领域后关闭此舱，在任务中选择所属领域。", size = 13, color = Fog)
         }
@@ -205,29 +207,88 @@ internal fun CategoryStudio(
                 }
             }
         }
-        DriftText(if (editing != null) "重塑「${editing.name}」" else "＋ 建立新领域", size = 19, color = Lime)
-        SignalInput(name, { if (it.length <= 24) name = it }, "领域名称，例如：健身", enabled = !busy)
-        DriftText("选择领域色彩", size = 12, color = Fog)
-        CategoryPalette.chunked(3).forEach { colors ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                colors.forEach { argb ->
-                    val colorName = CategoryColorNames[CategoryPalette.indexOf(argb)]
-                    val isSelected = argb == color
+        val uncategorizedTaskCount = tasks.count { it.categoryId == null }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (selectionEnabled) {
                     OrbitAction(
-                        label = if (isSelected) "● $colorName ✓" else "● $colorName",
-                        onClick = { color = argb },
-                        modifier = Modifier.weight(1f),
-                        selected = isSelected,
+                        "${UncategorizedTerritory.SYMBOL} ${UncategorizedTerritory.NAME} · $uncategorizedTaskCount",
+                        { onSelect(null, true) },
+                        Modifier.weight(1f),
                         enabled = !busy,
-                        description = if (isSelected) "已选领域色彩：$colorName" else "选择领域色彩：$colorName",
-                        containerColor = Color(argb.toInt()).copy(alpha = if (palette.isDark) 0.18f else 0.24f),
+                        description = "查看${UncategorizedTerritory.NAME}（未分类）任务，共 $uncategorizedTaskCount 件",
+                    )
+                } else {
+                    DriftText(
+                        "${UncategorizedTerritory.SYMBOL} ${UncategorizedTerritory.NAME}（未分类）",
+                        Modifier.weight(1f),
+                        color = palette.info,
                     )
                 }
+                OrbitAction(
+                    "编辑",
+                    {
+                        editingId = UncategorizedTerritory.KEY
+                        name = UncategorizedTerritory.NAME
+                        latitude = uncategorizedLocation?.latitude
+                        longitude = uncategorizedLocation?.longitude
+                        locationLabel = uncategorizedLocation?.locationLabel.orEmpty()
+                        showManualCoords = false
+                        latInput = uncategorizedLocation?.latitude?.toString().orEmpty()
+                        lonInput = uncategorizedLocation?.longitude?.toString().orEmpty()
+                        locationHint = null
+                    },
+                    enabled = !busy,
+                    description = "编辑${UncategorizedTerritory.NAME}定位",
+                )
+            }
+            if (uncategorizedLocation != null) {
+                val catLat = uncategorizedLocation.latitude
+                val catLon = uncategorizedLocation.longitude
+                val labelPart = uncategorizedLocation.locationLabel ?: LocationRules.formatCoordinates(catLat, catLon)
+                val distancePart = currentLocation?.let { loc ->
+                    val meters = LocationRules.distanceMeters(loc.latitude, loc.longitude, catLat, catLon)
+                    val suffix = if (meters <= LocationRules.CATEGORY_LOCATION_RADIUS_METERS) " (2km内)" else ""
+                    " · 距此 ${LocationRules.formatDistance(meters)}$suffix"
+                }.orEmpty()
+                DriftText("📍 $labelPart$distancePart", size = 11, color = Lime)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("◈", "○", "△", "◇").forEach { mark ->
-                OrbitAction(mark, { symbol = mark }, Modifier.weight(1f), selected = mark == symbol, enabled = !busy, description = "选择领域符号$mark")
+        DriftText(
+            text = when {
+                editingUncategorized -> "编辑「${UncategorizedTerritory.NAME}」定位"
+                editing != null -> "重塑「${editing.name}」"
+                else -> "＋ 建立新领域"
+            },
+            size = 19,
+            color = Lime,
+        )
+        if (editingUncategorized) {
+            DriftText("「${UncategorizedTerritory.NAME}」用于存放未分类任务，仅支持绑定或清除定位。", size = 12, color = Fog)
+        } else {
+            SignalInput(name, { if (it.length <= 24) name = it }, "领域名称，例如：健身", enabled = !busy)
+            DriftText("选择领域色彩", size = 12, color = Fog)
+            CategoryPalette.chunked(3).forEach { colors ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    colors.forEach { argb ->
+                        val colorName = CategoryColorNames[CategoryPalette.indexOf(argb)]
+                        val isSelected = argb == color
+                        OrbitAction(
+                            label = if (isSelected) "● $colorName ✓" else "● $colorName",
+                            onClick = { color = argb },
+                            modifier = Modifier.weight(1f),
+                            selected = isSelected,
+                            enabled = !busy,
+                            description = if (isSelected) "已选领域色彩：$colorName" else "选择领域色彩：$colorName",
+                            containerColor = Color(argb.toInt()).copy(alpha = if (palette.isDark) 0.18f else 0.24f),
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("◈", "○", "△", "◇").forEach { mark ->
+                    OrbitAction(mark, { symbol = mark }, Modifier.weight(1f), selected = mark == symbol, enabled = !busy, description = "选择领域符号$mark")
+                }
             }
         }
 
@@ -321,7 +382,12 @@ internal fun CategoryStudio(
         }
 
         OrbitAction(
-            if (busy) "正在保存…" else if (editing != null) "保存领域" else "生成新领域 ↗",
+            when {
+                busy -> "正在保存…"
+                editingUncategorized -> "保存定位"
+                editing != null -> "保存领域"
+                else -> "生成新领域 ↗"
+            },
             {
                 var finalLat = latitude
                 var finalLon = longitude
@@ -335,6 +401,19 @@ internal fun CategoryStudio(
                     }
                     finalLat = parsedLat
                     finalLon = parsedLon
+                }
+                if (editingUncategorized) {
+                    val binding = if (finalLat != null && finalLon != null) {
+                        LocationBinding(
+                            latitude = finalLat,
+                            longitude = finalLon,
+                            locationLabel = locationLabel.trim().ifEmpty { null },
+                        )
+                    } else {
+                        null
+                    }
+                    onSaveUncategorizedLocation(binding, reset)
+                    return@OrbitAction
                 }
                 val category = Category(
                     id = editing?.id ?: UUID.randomUUID().toString(),
@@ -350,9 +429,11 @@ internal fun CategoryStudio(
             },
             Modifier.fillMaxWidth(),
             selected = true,
-            enabled = name.isNotBlank() && !busy,
+            enabled = if (editingUncategorized) !busy else name.isNotBlank() && !busy,
         )
-        if (editing != null) {
+        if (editingUncategorized) {
+            OrbitAction("新建领域", reset, Modifier.fillMaxWidth(), enabled = !busy)
+        } else if (editing != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OrbitAction("新建另一个", reset, Modifier.weight(1f), enabled = !busy)
                 OrbitAction("删除这个领域", { confirmDeleteId = editing.id }, Modifier.weight(1f), enabled = !busy)

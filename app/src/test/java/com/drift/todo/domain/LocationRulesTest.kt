@@ -96,6 +96,104 @@ class LocationRulesTest {
     }
 
     @Test
+    fun validateLocationBinding_trimsLabelAndRejectsInvalidCoordinatesOrLongLabel() {
+        val valid = LocationRules.validateLocationBinding(LocationBinding(31.23, 121.47, "  家里  "))
+        assertEquals(LocationBinding(31.23, 121.47, "家里"), valid)
+        assertEquals(
+            LocationBinding(31.23, 121.47, null),
+            LocationRules.validateLocationBinding(LocationBinding(31.23, 121.47, "   ")),
+        )
+
+        var threw = false
+        try {
+            LocationRules.validateLocationBinding(LocationBinding(95.0, 121.47, "坏纬度"))
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue(threw)
+
+        threw = false
+        try {
+            LocationRules.validateLocationBinding(LocationBinding(31.23, 121.47, "a".repeat(49)))
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue(threw)
+    }
+
+    @Test
+    fun findNearestLaunchTarget_matchesUncategorizedAndPrefersCloserRealCategory() {
+        val currentLat = 31.2304
+        val currentLon = 121.4737
+        val uncat = LocationBinding(
+            latitude = 31.2320, // ~180 m north
+            longitude = 121.4737,
+            locationLabel = "家里",
+        )
+
+        val onlyUncat = LocationRules.findNearestLaunchTarget(
+            categories = emptyList(),
+            uncategorizedLocation = uncat,
+            latitude = currentLat,
+            longitude = currentLon,
+        )
+        assertNotNull(onlyUncat)
+        assertEquals(UncategorizedTerritory.KEY, onlyUncat!!.id)
+        assertEquals(UncategorizedTerritory.NAME, onlyUncat.name)
+        assertEquals(UncategorizedTerritory.SYMBOL, onlyUncat.symbol)
+        assertEquals("家里", onlyUncat.locationLabel)
+        assertTrue(onlyUncat.isUncategorized)
+        assertNull(onlyUncat.category)
+
+        val closerCategory = Category(
+            id = "near-cat",
+            name = "书店",
+            color = 0xFF8587FFL,
+            symbol = "◈",
+            latitude = 31.2310, // ~67 m north
+            longitude = 121.4737,
+        )
+        val matchCategory = LocationRules.findNearestLaunchTarget(
+            categories = listOf(closerCategory),
+            uncategorizedLocation = uncat,
+            latitude = currentLat,
+            longitude = currentLon,
+        )
+        assertEquals("near-cat", matchCategory?.id)
+        assertEquals(closerCategory, matchCategory?.category)
+        assertFalse(matchCategory?.isUncategorized ?: true)
+
+        val sameSpotCategory = closerCategory.copy(latitude = uncat.latitude, longitude = uncat.longitude)
+        val tieBreak = LocationRules.findNearestLaunchTarget(
+            categories = listOf(sameSpotCategory),
+            uncategorizedLocation = uncat,
+            latitude = currentLat,
+            longitude = currentLon,
+        )
+        assertEquals("near-cat", tieBreak?.id)
+
+        val farUncat = uncat.copy(latitude = 31.2600) // > 3 km north
+        assertNull(
+            LocationRules.findNearestLaunchTarget(
+                categories = emptyList(),
+                uncategorizedLocation = farUncat,
+                latitude = currentLat,
+                longitude = currentLon,
+            ),
+        )
+
+        val invalidUncat = LocationBinding(latitude = Double.NaN, longitude = 121.4737, locationLabel = "无效")
+        assertNull(
+            LocationRules.findNearestLaunchTarget(
+                categories = emptyList(),
+                uncategorizedLocation = invalidUncat,
+                latitude = currentLat,
+                longitude = currentLon,
+            ),
+        )
+    }
+
+    @Test
     fun formatDistance_formatsMetersBelowKilometerAndKilometersAbove() {
         assertEquals("350 m", LocationRules.formatDistance(350.0))
         assertEquals("1.5 km", LocationRules.formatDistance(1500.0))
