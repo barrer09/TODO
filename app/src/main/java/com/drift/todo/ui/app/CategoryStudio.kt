@@ -105,8 +105,7 @@ internal fun CategoryStudio(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
-        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val granted = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
             onRequestLocation(applySnapshot)
         } else {
@@ -115,8 +114,7 @@ internal fun CategoryStudio(
     }
 
     val hasLocationPermission = {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
 
     Chamber("TERRITORY STUDIO / 领域工作室", { if (!busy) onDismiss() }) {
@@ -224,10 +222,7 @@ internal fun CategoryStudio(
                         onRequestLocation(applySnapshot)
                     } else {
                         permissionLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION,
-                            ),
+                            arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION),
                         )
                     }
                 },

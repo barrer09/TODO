@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,6 +7,28 @@ plugins {
     id("com.google.devtools.ksp")
     id("com.google.dagger.hilt.android")
 }
+
+val versionPropsFile = rootProject.file("version.properties")
+check(versionPropsFile.isFile) { "Missing version.properties at ${versionPropsFile.absolutePath}" }
+val versionProps = Properties().apply {
+    versionPropsFile.inputStream().use { load(it) }
+}
+val appVersionCode = versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull()
+    ?: error("Invalid or missing VERSION_CODE in version.properties")
+val appVersionName = versionProps.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: error("Invalid or missing VERSION_NAME in version.properties")
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = if (keystorePropsFile.isFile) {
+    Properties().apply { keystorePropsFile.inputStream().use { load(it) } }
+} else {
+    null
+}
+val hasReleaseSigning = keystoreProps != null &&
+    !keystoreProps.getProperty("storeFile").isNullOrBlank() &&
+    !keystoreProps.getProperty("storePassword").isNullOrBlank() &&
+    !keystoreProps.getProperty("keyAlias").isNullOrBlank() &&
+    !keystoreProps.getProperty("keyPassword").isNullOrBlank()
 
 android {
     namespace = "com.drift.todo"
@@ -14,15 +38,31 @@ android {
         applicationId = "com.drift.todo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.1.0-beta.4"
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
 
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                val props = requireNotNull(keystoreProps)
+                storeFile = rootProject.file(props.getProperty("storeFile").trim())
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias").trim()
+                keyPassword = props.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

@@ -14,3 +14,8 @@ artifacts/
 .avd-home/
 .home/
 .cache/
+# Release signing secrets (never commit real keystores or credentials).
+keystore.properties
+*.jks
+*.keystore
+!.android-home/debug.keystore

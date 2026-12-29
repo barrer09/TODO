@@ -54,8 +54,7 @@ class AndroidLocationTracker(
     private var periodicJob: Job? = null
 
     override fun hasPermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     override fun startPeriodicUpdates() {
         if (periodicJob?.isActive == true) return
@@ -236,7 +235,6 @@ class AndroidLocationTracker(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 add(LocationManager.FUSED_PROVIDER)
             }
-            add(LocationManager.GPS_PROVIDER)
             add(LocationManager.NETWORK_PROVIDER)
             add(LocationManager.PASSIVE_PROVIDER)
         }
@@ -263,7 +261,6 @@ class AndroidLocationTracker(
                 add(LocationManager.FUSED_PROVIDER)
             }
             add(LocationManager.NETWORK_PROVIDER)
-            add(LocationManager.GPS_PROVIDER)
         }
         return preferred.filter { provider ->
             runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
