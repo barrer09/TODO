@@ -18,9 +18,14 @@ import androidx.compose.ui.unit.dp
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
+import com.drift.todo.domain.TimeKind
 import com.drift.todo.ui.field.DriftNebulaField
 import com.drift.todo.ui.theme.DriftTheme
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.hypot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -338,5 +343,98 @@ class DriftNebulaFieldTest {
         fogBubble.assertIsDisplayed()
         compose.onNodeWithText("◌ 在雾里").assertIsDisplayed()
         compose.runOnIdle { assertEquals(emptyList<Priority>(), priorityUpdates) }
+    }
+
+    @Test
+    fun overdueDeadlineShowsRedundantDaysLabelWhilePassedPlanDoesNot() {
+        val work = Category(id = "work", name = "工作", color = 0xFF0D1422L, symbol = "◈", sortOrder = 0)
+        val threeDaysAgo = LocalDate.now(ZoneId.systemDefault()).minusDays(3).toEpochDay()
+        val overdueDeadline = TaskItem(
+            id = "t-overdue",
+            title = "提交报销",
+            categoryId = work.id,
+            priority = Priority.NORMAL,
+            dueDay = threeDaysAgo,
+            isAllDay = true,
+            timeKind = TimeKind.DEADLINE,
+            createdAt = now,
+            updatedAt = now,
+        )
+        val passedPlan = TaskItem(
+            id = "t-plan",
+            title = "整理相册",
+            categoryId = work.id,
+            priority = Priority.NORMAL,
+            dueDay = threeDaysAgo,
+            isAllDay = true,
+            timeKind = TimeKind.PLAN,
+            createdAt = now + 1,
+            updatedAt = now + 1,
+        )
+
+        compose.setContent {
+            DriftTheme {
+                DriftNebulaField(
+                    tasks = listOf(overdueDeadline, passedPlan),
+                    categories = listOf(work),
+                    selectedCategoryKey = work.id,
+                    searchQuery = "",
+                    onSelectCategory = {},
+                    onTaskClick = {},
+                    onToggleComplete = { _, _ -> },
+                    onSetPriority = { _, _ -> },
+                )
+            }
+        }
+
+        compose.onNodeWithText("逾期 3 天", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("已过计划时间", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun fiftyTasksInCategory_expandIntoRingsWithoutStacking() {
+        val work = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈", sortOrder = 0)
+        val tasks = (1..50).map { i ->
+            TaskItem(
+                id = "t-$i",
+                title = "事项$i",
+                categoryId = work.id,
+                priority = Priority.NORMAL,
+                createdAt = now + i,
+                updatedAt = now + i,
+            )
+        }
+
+        compose.setContent {
+            DriftTheme {
+                DriftNebulaField(
+                    tasks = tasks,
+                    categories = listOf(work),
+                    selectedCategoryKey = work.id,
+                    searchQuery = "",
+                    onSelectCategory = {},
+                    onTaskClick = {},
+                    onToggleComplete = { _, _ -> },
+                    onSetPriority = { _, _ -> },
+                    animateMotion = false,
+                )
+            }
+        }
+
+        // Use unclipped positionInRoot + size/2 because outer rings expand past the viewport clip.
+        val centers = (1..50).map { i ->
+            val node = compose.onNodeWithContentDescription("事项$i").fetchSemanticsNode()
+            Offset(
+                node.positionInRoot.x + node.size.width / 2f,
+                node.positionInRoot.y + node.size.height / 2f,
+            )
+        }
+        // Every pair of task bubbles must remain distinct (no edge clamping pile-up).
+        for (i in centers.indices) {
+            for (j in i + 1 until centers.size) {
+                val dist = hypot(centers[i].x - centers[j].x, centers[i].y - centers[j].y)
+                assertTrue("Bubble ${i + 1} and ${j + 1} stacked at dist=$dist", dist > 40f)
+            }
+        }
     }
 }

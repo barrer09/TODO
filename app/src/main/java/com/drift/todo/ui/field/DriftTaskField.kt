@@ -54,7 +54,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
@@ -547,13 +546,18 @@ private fun TrackRow(
         visible.forEach { timed ->
             val task = timed.task
             val date = TimeRules.localDateOf(task, zone) ?: return@forEach
+            val now = System.currentTimeMillis()
+            val overdue = TimeRules.isOverdue(task, now, zone)
+            val note = TimeRules.landingNote(task, now, zone)
             val clock = task.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).format(TimeLabel) } ?: "整天"
             TaskNode(
                 task = task,
                 color = lane.color,
                 metadata = clock +
+                    (note?.let { " · $it" } ?: "") +
                     (if (task.priority == Priority.HIGH) " · 优先" else "") + (if (task.isCompleted) " · 已完成" else ""),
-                accessibilityMetadata = date.format(DayLabel) + " " + clock + "，${lane.name}",
+                accessibilityMetadata = date.format(DayLabel) + " " + clock + (note?.let { "，$it" } ?: "") + "，${lane.name}",
+                overdue = overdue,
                 rootOrigin = rootOrigin,
                 isDragging = draggingId == task.id,
                 onClick = onClick,
@@ -588,6 +592,7 @@ private fun TaskNode(
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
+    overdue: Boolean = false,
     accessibilityMetadata: String = metadata,
     modifier: Modifier = Modifier,
 ) {
@@ -627,8 +632,9 @@ private fun TaskNode(
                 size = Size(size.width - 18.dp.toPx(), size.height - 9.dp.toPx()),
             )
             val center = Offset(8.dp.toPx(), 31.dp.toPx())
-            drawCircle(color.copy(alpha = 0.09f), 13.dp.toPx(), center)
-            drawCircle(color.copy(alpha = 0.18f), 8.dp.toPx(), center)
+            val dotColor = if (overdue && !task.isCompleted) DriftColors.Alert else color
+            drawCircle(dotColor.copy(alpha = 0.09f), 13.dp.toPx(), center)
+            drawCircle(dotColor.copy(alpha = 0.18f), 8.dp.toPx(), center)
             if (task.isCompleted) {
                 drawCircle(color, 5.dp.toPx(), center, style = Stroke(1.5.dp.toPx()))
                 drawPath(Path().apply {
@@ -637,17 +643,28 @@ private fun TaskNode(
                     lineTo(center.x + 4.dp.toPx(), center.y - 3.dp.toPx())
                 }, DriftColors.Text, style = Stroke(1.5.dp.toPx()))
             } else {
-                drawCircle(color, 4.5.dp.toPx(), center)
-                if (task.priority == Priority.HIGH) drawCircle(color.copy(alpha = 0.75f), 8.dp.toPx(), center, style = Stroke(1.dp.toPx()))
+                drawCircle(dotColor, 4.5.dp.toPx(), center)
+                if (overdue) {
+                    drawCircle(DriftColors.Alert, 8.dp.toPx(), center, style = Stroke(1.5.dp.toPx()))
+                } else if (task.priority == Priority.HIGH) {
+                    drawCircle(DriftColors.Focus.copy(alpha = 0.85f), 8.dp.toPx(), center, style = Stroke(1.dp.toPx()))
+                }
             }
         }
         Column(Modifier.padding(start = 25.dp, top = 10.dp, end = 6.dp)) {
             Text(
-                title, color = if (task.isCompleted) DriftColors.Muted else DriftColors.Text,
+                title, color = if (task.isCompleted) DriftColors.CompletedText else DriftColors.Text,
                 fontSize = 16.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
             )
-            Text(metadata, color = DriftColors.Muted, fontSize = 12.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                metadata,
+                color = if (overdue && !task.isCompleted) DriftColors.Alert else DriftColors.Muted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -700,10 +717,12 @@ private fun FieldButton(text: String, description: String, highlighted: Boolean 
 private fun BoxScope.FieldNotice(text: String) {
     Box(
         Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth()
-            .background(DriftColors.Surface, RoundedCornerShape(10.dp)).padding(12.dp)
+            .background(DriftColors.Surface, RoundedCornerShape(10.dp))
+            .border(1.dp, DriftColors.Line, RoundedCornerShape(10.dp))
+            .padding(12.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
-        Text(text, color = DriftColors.Lime, fontSize = 12.sp, lineHeight = 18.sp)
+        Text(text, color = DriftColors.Info, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }
 
@@ -713,7 +732,7 @@ private fun makeLanes(tasks: List<TaskItem>, categories: List<Category>, zone: Z
     val ordered = categories.distinctBy { it.id }.sortedWith(compareBy<Category> { it.sortOrder }.thenBy { it.name })
     val validIds = ordered.map { it.id }.toSet()
     val grouped = tasks.filter { TimeRules.localDateOf(it, zone) != null }.groupBy { it.categoryId?.takeIf(validIds::contains) }
-    return (ordered.map { it as Category? } + listOf(null)).mapIndexed { categoryIndex, category ->
+    return (ordered.map { it as Category? } + listOf(null)).map { category ->
         val timed = grouped[category?.id].orEmpty().map { task ->
             val date = TimeRules.localDateOf(task, zone)!!
             val fraction = task.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalTime().toNanoOfDay() / 86_400_000_000_000.0 }
@@ -728,10 +747,11 @@ private fun makeLanes(tasks: List<TaskItem>, categories: List<Category>, zone: Z
             tracks[index].add(item)
             ends.add(TrackEnd(index, item.day + separationDays))
         }
-        val palette = listOf(DriftColors.Coral, DriftColors.Violet, DriftColors.Cyan)
-        val supplied = category?.let { Color(it.color) }
-        val color = if (category == null) DriftColors.Muted else supplied?.takeIf { it.alpha >= 0.7f && it.luminance() >= 0.2f }
-            ?: palette[categoryIndex % palette.size]
+        val color = if (category == null) {
+            DriftColors.Muted
+        } else {
+            DriftColors.guardCategoryColor(category.color)
+        }
         FieldLane(
             key = category?.let { "lane:${it.id}" } ?: UncategorizedKey,
             categoryId = category?.id,

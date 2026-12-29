@@ -52,8 +52,9 @@ internal val Fog = DriftColors.Muted
 internal val Night = DriftColors.Background
 internal val Panel = DriftColors.Surface
 internal val Stroke = DriftColors.Line
-internal val Lime = DriftColors.Lime
-internal val Coral = DriftColors.Coral
+internal val Lime = DriftColors.Focus
+internal val Coral = DriftColors.Alert
+internal val Info = DriftColors.Info
 internal val CategoryPalette = listOf(0xFF8587FFL, 0xFFFF987CL, 0xFF67DDC3L, 0xFFD7FF3FL, 0xFFC39BFFL, 0xFF6BC6FFL)
 
 @Composable
@@ -83,7 +84,7 @@ internal fun OperationNotice(message: String?, isError: Boolean) {
             message,
             Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite; contentDescription = message },
             size = 13,
-            color = if (isError) Coral else Lime,
+            color = if (isError) Coral else Info,
         )
     }
 }

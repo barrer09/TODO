@@ -124,13 +124,14 @@ private fun StructureTaskRow(
     now: Long,
 ) {
     val foggy = FogRules.isFoggy(task, now)
+    val overdue = TimeRules.isOverdue(task, now, zone)
     val note = TimeRules.landingNote(task, now, zone)
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xFF0C1429))
-            .border(1.dp, Stroke, RoundedCornerShape(16.dp))
+            .border(if (overdue) 1.5.dp else 1.dp, if (overdue) Coral else Stroke, RoundedCornerShape(16.dp))
             .padding(start = 4.dp, top = 4.dp, bottom = 4.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -184,7 +185,7 @@ private fun StructureTaskRow(
             DriftText(
                 task.title.ifBlank { "未命名事项" },
                 size = 16,
-                color = if (task.isCompleted) Fog else if (foggy) Color(0xFF8296B5) else Ink,
+                color = if (task.isCompleted || foggy) Color(0xFF8296B5) else Ink,
                 weight = FontWeight.Medium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -193,7 +194,7 @@ private fun StructureTaskRow(
                 "$categoryName · ${DriftSemantics.timing(task, zone)}" + (note?.let { " · $it" } ?: "") +
                     if (foggy) " · ◌ 在雾里" else "",
                 size = 12,
-                color = if (note != null) Coral else Fog,
+                color = if (overdue) Coral else Fog,
             )
         }
         if (foggy && !task.isCompleted && onSetFog != null) {

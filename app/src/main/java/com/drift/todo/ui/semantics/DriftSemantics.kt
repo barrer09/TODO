@@ -54,7 +54,9 @@ internal object DriftSemantics {
         now: Long = System.currentTimeMillis(),
     ): String {
         val base = "$categoryName，${completion(task.isCompleted)}，${priority(task.priority)}优先级，${timing(task, zone)}"
-        return if (FogRules.isFoggy(task, now)) "$base，在雾里" else base
+        if (FogRules.isFoggy(task, now)) return "$base，在雾里"
+        val note = TimeRules.landingNote(task, now, zone)
+        return if (note != null) "$base，$note" else base
     }
 
     fun openTask(title: String): String = "打开 $title"

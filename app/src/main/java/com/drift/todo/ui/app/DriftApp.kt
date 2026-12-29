@@ -453,7 +453,7 @@ fun DriftApp(viewModel: DriftViewModel) {
             ) {
                 Column(Modifier.weight(1f).clearAndSetSemantics { }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     DriftText("减少动效", size = 15, color = Ink, weight = FontWeight.Medium)
-                    DriftText("暂停星尘飘移与气泡浮动，只留下静止的星场。", size = 12, color = Fog)
+                    DriftText("暂停星尘飘移与气泡浮动；系统开启省电模式、关闭动画或退到后台时也会自动静止。", size = 12, color = Fog)
                 }
                 Box(
                     Modifier

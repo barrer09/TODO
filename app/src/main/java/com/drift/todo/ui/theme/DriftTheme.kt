@@ -12,15 +12,31 @@ import androidx.compose.ui.unit.sp
 
 /** Shared ink, not a collection of Material widgets. System fonts retain Chinese fallbacks. */
 object DriftColors {
-    val Background = Color(0xFF080F20)
-    val Surface = Color(0xFF101B31)
-    val Text = Color(0xFFF0F4FA)
-    val Muted = Color(0xFFA8B6CD)
-    val Lime = Color(0xFFD7FF3F)
-    val Line = Color(0xFF2C3C56)
-    val Coral = Color(0xFFFFA58F)
-    val Violet = Color(0xFFC2ACFF)
-    val Cyan = Color(0xFF89DDE2)
+    val Background = Color(DriftColorValues.BACKGROUND)
+    val CanvasDeep = Color(DriftColorValues.CANVAS_DEEP)
+    val Surface = Color(DriftColorValues.SURFACE)
+    val BubbleSurface = Color(DriftColorValues.BUBBLE_SURFACE)
+    val Text = Color(DriftColorValues.TEXT)
+    val Muted = Color(DriftColorValues.MUTED)
+    val CompletedText = Color(DriftColorValues.COMPLETED_TEXT)
+    val Line = Color(DriftColorValues.LINE)
+
+    // C7 color roles
+    val Focus = Color(DriftColorValues.FOCUS)
+    val FocusRing = Focus.copy(alpha = DriftColorValues.FOCUS_RING_ALPHA)
+    val Alert = Color(DriftColorValues.ALERT)
+    val Info = Color(DriftColorValues.INFO)
+
+    // Legacy palette aliases kept for existing references
+    val Lime = Focus
+    val Coral = Alert
+    val Violet = Color(DriftColorValues.VIOLET)
+    val Cyan = Info
+
+    fun guardCategoryColor(
+        argb: Long,
+        surfaceArgb: Long = DriftColorValues.BUBBLE_SURFACE,
+    ): Color = Color(DriftColorRules.guardCategoryColor(argb, surfaceArgb))
 }
 
 private val DriftTypography = Typography(
@@ -57,11 +73,11 @@ private val DriftTypography = Typography(
 fun DriftTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = DriftColors.Lime,
+            primary = DriftColors.Focus,
             onPrimary = DriftColors.Background,
-            secondary = DriftColors.Cyan,
+            secondary = DriftColors.Info,
             onSecondary = DriftColors.Background,
-            tertiary = DriftColors.Coral,
+            tertiary = DriftColors.Alert,
             onTertiary = DriftColors.Background,
             background = DriftColors.Background,
             onBackground = DriftColors.Text,
@@ -70,7 +86,7 @@ fun DriftTheme(content: @Composable () -> Unit) {
             surfaceVariant = DriftColors.Surface,
             onSurfaceVariant = DriftColors.Muted,
             outline = DriftColors.Line,
-            error = DriftColors.Coral,
+            error = DriftColors.Alert,
         ),
         typography = DriftTypography,
         content = content,
