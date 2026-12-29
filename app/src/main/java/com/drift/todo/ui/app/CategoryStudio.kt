@@ -23,6 +23,7 @@ import com.drift.todo.domain.Category
 import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.LocationSnapshot
 import com.drift.todo.domain.TaskItem
+import com.drift.todo.ui.theme.LocalDriftPalette
 import java.util.UUID
 
 @Composable
@@ -42,6 +43,7 @@ internal fun CategoryStudio(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val palette = LocalDriftPalette.current
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
     var color by rememberSaveable { mutableLongStateOf(CategoryPalette.first()) }
@@ -140,7 +142,7 @@ internal fun CategoryStudio(
                             description = "查看${category.name}分类任务",
                         )
                     } else {
-                        DriftText("${category.symbol} ${category.name}", Modifier.weight(1f), color = Color(category.color.toInt()))
+                        DriftText("${category.symbol} ${category.name}", Modifier.weight(1f), color = palette.guardCategoryColor(category.color))
                     }
                     OrbitAction(
                         "编辑",
@@ -181,12 +183,12 @@ internal fun CategoryStudio(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 colors.forEach { argb ->
                     OrbitAction(
-                        label = if (argb == color) "● 已选" else "● ${listOf("紫", "珊瑚", "薄荷", "青柠", "藤紫", "蓝")[CategoryPalette.indexOf(argb)]}",
+                        label = if (argb == color) "● 已选" else "● ${listOf("冰蓝", "赤霞", "海青", "青瓷", "藤紫", "云蓝")[CategoryPalette.indexOf(argb)]}",
                         onClick = { color = argb },
                         modifier = Modifier.weight(1f),
                         selected = color == argb,
                         enabled = !busy,
-                        containerColor = Color(argb.toInt()).copy(alpha = .18f),
+                        containerColor = Color(argb.toInt()).copy(alpha = if (palette.isDark) 0.18f else 0.24f),
                     )
                 }
             }

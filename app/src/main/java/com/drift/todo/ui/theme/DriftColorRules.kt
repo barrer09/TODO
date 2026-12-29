@@ -6,35 +6,58 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Pure ARGB ink values and WCAG contrast math, kept free of Android UI types so JVM tests
- * can lock every contrast floor and category color guardrail without a device.
+ * Pure ARGB ink values for Style 03 "Mist & Glass" (幽蓝柔雾) in Dark mode,
+ * kept free of Android UI types so JVM tests lock every WCAG contrast floor.
  */
 object DriftColorValues {
-    const val BACKGROUND: Long = 0xFF080F20L
-    const val CANVAS_DEEP: Long = 0xFF050914L
-    const val SURFACE: Long = 0xFF101B31L
-    const val BUBBLE_SURFACE: Long = 0xFF10192DL
-    const val TEXT: Long = 0xFFF0F4FAL
-    const val MUTED: Long = 0xFFA8B6CDL
-    // C7: lifted from #6E7D9C (4.30:1) to #8296B5 (5.82:1 on BubbleSurface) so completed
-    // 13sp task titles stay above the 4.5:1 AA text floor.
-    const val COMPLETED_TEXT: Long = 0xFF8296B5L
-    // C7: lifted from #2C3C56 (1.72:1) to #566B8F (>= 3.1:1 on Surface and Background) so
-    // non-text boundaries pass the 3:1 UI component contrast floor.
-    const val LINE: Long = 0xFF566B8FL
-    // C7 color roles:
-    // - FOCUS: today ruler, center focus ring, primary active action.
-    // - ALERT: overdue deadlines/appointments and errors only.
-    // - INFO: neutral status/notices and default uncategorized accent.
-    const val FOCUS: Long = 0xFFD7FF3FL
-    const val ALERT: Long = 0xFFFFA58FL
-    const val VIOLET: Long = 0xFFC2ACFFL
-    const val INFO: Long = 0xFF89DDE2L
+    const val BACKGROUND: Long = 0xFF0D1422L
+    const val BACKGROUND_MID: Long = 0xFF111A2BL
+    const val CANVAS_DEEP: Long = 0xFF0B111DL
+    const val SURFACE: Long = 0xFF141E30L
+    const val SURFACE_ELEVATED: Long = 0xFF1A263CL
+    const val BUBBLE_SURFACE: Long = 0xFF162235L
+    const val TEXT: Long = 0xFFEEF4FCL
+    const val MUTED: Long = 0xFF9AB0CEL
+    const val COMPLETED_TEXT: Long = 0xFF8AA1C0L
+    const val LINE: Long = 0xFF566E92L
 
-    // Focus ring alpha raised from 0.36 (2.94:1) to 0.56 (> 4.5:1 on CanvasDeep).
-    const val FOCUS_RING_ALPHA: Float = 0.56f
+    // C7 color roles (Mist & Glass · Dark):
+    // - FOCUS: celadon mist ice for focus ring, today ruler, and primary CTA.
+    // - ALERT: muted warm coral for overdue deadlines/appointments and errors only.
+    // - INFO: soft mist blue for neutral notices and uncategorized accent.
+    const val FOCUS: Long = 0xFFB5E4DFL
+    const val ON_FOCUS: Long = 0xFF0B1520L
+    const val ALERT: Long = 0xFFF29688L
+    const val VIOLET: Long = 0xFFB4B8E8L
+    const val INFO: Long = 0xFF9CC5ECL
+
+    const val FOCUS_RING_ALPHA: Float = 0.50f
     const val MIN_NON_TEXT_CONTRAST: Double = 3.0
     const val MIN_TEXT_CONTRAST: Double = 4.5
+}
+
+/**
+ * Pure ARGB ink values for Style 03 "Morning Mist & Glass" (晨雾琉璃) in Light mode.
+ */
+object DriftLightColorValues {
+    const val BACKGROUND: Long = 0xFFEDF2F8L
+    const val BACKGROUND_MID: Long = 0xFFE7EEF6L
+    const val CANVAS_DEEP: Long = 0xFFF3F6FAL
+    const val SURFACE: Long = 0xFFFAFCFFL
+    const val SURFACE_ELEVATED: Long = 0xFFEBF1F8L
+    const val BUBBLE_SURFACE: Long = 0xFFFFFFFFL
+    const val TEXT: Long = 0xFF152236L
+    const val MUTED: Long = 0xFF4D617BL
+    const val COMPLETED_TEXT: Long = 0xFF556A84L
+    const val LINE: Long = 0xFF758AA4L
+
+    const val FOCUS: Long = 0xFF1B696EL
+    const val ON_FOCUS: Long = 0xFFF7FCFCL
+    const val ALERT: Long = 0xFFC24332L
+    const val VIOLET: Long = 0xFF555E9EL
+    const val INFO: Long = 0xFF285F93L
+
+    const val FOCUS_RING_ALPHA: Float = 0.72f
 }
 
 object DriftColorRules {
@@ -81,18 +104,21 @@ object DriftColorRules {
     }
 
     /**
-     * Category color guardrail (C7): ensures any user-supplied or legacy category color remains
-     * visible on dark surfaces by enforcing opaque visibility and lifting dark tones toward
-     * higher luminance until the boundary meets at least [minContrast] (default 3:1).
+     * Bidirectional category color guardrail (C7): ensures any user-supplied or legacy category
+     * color remains visible on both dark and light surfaces by enforcing opaque visibility and
+     * lifting dark tones on dark surfaces or deepening bright tones on light surfaces until the
+     * boundary meets at least [minContrast] (default 3:1).
      */
     fun guardCategoryColor(
         argb: Long,
         surfaceArgb: Long = DriftColorValues.BUBBLE_SURFACE,
         minContrast: Double = DriftColorValues.MIN_NON_TEXT_CONTRAST,
     ): Long {
+        val lightSurface = relativeLuminance(surfaceArgb) > 0.5
+        val fallback = if (lightSurface) DriftLightColorValues.INFO else DriftColorValues.INFO
         val alpha = ((argb ushr 24) and 0xFF) / 255.0
         val opaque = if (alpha < MIN_VISIBLE_ALPHA) {
-            if ((argb and 0x00FFFFFFL) == 0L) DriftColorValues.INFO else (0xFF000000L or (argb and 0x00FFFFFFL))
+            if ((argb and 0x00FFFFFFL) == 0L) fallback else (0xFF000000L or (argb and 0x00FFFFFFL))
         } else {
             0xFF000000L or (argb and 0x00FFFFFFL)
         }
@@ -101,16 +127,22 @@ object DriftColorRules {
         val baseR = ((opaque ushr 16) and 0xFF)
         val baseG = ((opaque ushr 8) and 0xFF)
         val baseB = (opaque and 0xFF)
-        // Pure near-black has no hue to preserve; fall back to Info cyan.
-        if (max(baseR, max(baseG, baseB)) < 12) return DriftColorValues.INFO
+
+        // Pure near-black on dark surface or near-white on light surface has no hue to preserve.
+        if (!lightSurface && max(baseR, max(baseG, baseB)) < 12) return fallback
+        if (lightSurface && min(baseR, min(baseG, baseB)) > 243) return fallback
 
         val target = max(minContrast, GUARDRAIL_TARGET_CONTRAST)
+        val targetR = if (lightSurface) 18.0 else 255.0
+        val targetG = if (lightSurface) 32.0 else 255.0
+        val targetB = if (lightSurface) 52.0 else 255.0
+
         var low = 0.0
         var high = 1.0
-        var best = DriftColorValues.INFO
+        var best = fallback
         repeat(16) {
             val mid = (low + high) / 2.0
-            val candidate = blendWithWhite(baseR, baseG, baseB, mid)
+            val candidate = blendToward(baseR, baseG, baseB, targetR, targetG, targetB, mid)
             if (contrastRatio(candidate, surfaceArgb) >= target) {
                 best = candidate
                 high = mid
@@ -121,10 +153,18 @@ object DriftColorRules {
         return best
     }
 
-    private fun blendWithWhite(r: Long, g: Long, b: Long, t: Double): Long {
-        val nr = (r + (255.0 - r) * t).roundToInt().coerceIn(0, 255)
-        val ng = (g + (255.0 - g) * t).roundToInt().coerceIn(0, 255)
-        val nb = (b + (255.0 - b) * t).roundToInt().coerceIn(0, 255)
+    private fun blendToward(
+        r: Long,
+        g: Long,
+        b: Long,
+        tr: Double,
+        tg: Double,
+        tb: Double,
+        t: Double,
+    ): Long {
+        val nr = (r + (tr - r) * t).roundToInt().coerceIn(0, 255)
+        val ng = (g + (tg - g) * t).roundToInt().coerceIn(0, 255)
+        val nb = (b + (tb - b) * t).roundToInt().coerceIn(0, 255)
         return packArgb(255, nr, ng, nb)
     }
 

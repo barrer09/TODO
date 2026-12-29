@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,16 +22,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -41,22 +41,29 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.drift.todo.ui.theme.DriftColors
 import com.drift.todo.ui.theme.DriftFonts
+import com.drift.todo.ui.theme.LocalDriftPalette
 
-internal val Ink = DriftColors.Text
-internal val Fog = DriftColors.Muted
-internal val Night = DriftColors.Background
-internal val Panel = DriftColors.Surface
-internal val Stroke = DriftColors.Line
-internal val Lime = DriftColors.Focus
-internal val Coral = DriftColors.Alert
-internal val Info = DriftColors.Info
-internal val CategoryPalette = listOf(0xFF8587FFL, 0xFFFF987CL, 0xFF67DDC3L, 0xFFD7FF3FL, 0xFFC39BFFL, 0xFF6BC6FFL)
+internal val Ink: Color @Composable get() = LocalDriftPalette.current.text
+internal val Fog: Color @Composable get() = LocalDriftPalette.current.muted
+internal val Night: Color @Composable get() = LocalDriftPalette.current.background
+internal val Panel: Color @Composable get() = LocalDriftPalette.current.surface
+internal val CardBg: Color @Composable get() = LocalDriftPalette.current.surfaceElevated
+internal val Stroke: Color @Composable get() = LocalDriftPalette.current.orbBorder
+internal val LineStroke: Color @Composable get() = LocalDriftPalette.current.line
+internal val Lime: Color @Composable get() = LocalDriftPalette.current.focus
+internal val OnFocus: Color @Composable get() = LocalDriftPalette.current.onFocus
+internal val Coral: Color @Composable get() = LocalDriftPalette.current.alert
+internal val Info: Color @Composable get() = LocalDriftPalette.current.info
+internal val CompletedInk: Color @Composable get() = LocalDriftPalette.current.completedText
+
+// Refined low-saturation mist tones for new categories; legacy colors pass through guardCategoryColor.
+internal val CategoryPalette = listOf(0xFF8AB0EEL, 0xFFD6A69EL, 0xFF90D2C4L, 0xFFA8DFDCL, 0xFFB4B8E8L, 0xFF8CC4E8L)
 
 @Composable
 internal fun DriftText(
@@ -66,6 +73,7 @@ internal fun DriftText(
     color: Color = Ink,
     weight: FontWeight = FontWeight.Normal,
     mono: Boolean = false,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
     softWrap: Boolean = true,
@@ -81,6 +89,7 @@ internal fun DriftText(
         fontWeight = weight,
         fontFamily = if (mono) FontFamily.Monospace else DriftFonts.Sans,
         fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+        letterSpacing = letterSpacing,
     ),
 )
 
@@ -106,17 +115,47 @@ internal fun OrbitAction(
     description: String = label,
     containerColor: Color? = null,
 ) {
+    val palette = LocalDriftPalette.current
+    val shape = RoundedCornerShape(999.dp)
+    val isSelected = selected == true
+    val bgModifier = when {
+        isSelected -> Modifier.background(
+            Brush.linearGradient(listOf(palette.focusButtonTop, palette.focusButtonBottom)),
+            shape,
+        )
+        containerColor != null -> Modifier.background(containerColor, shape)
+        else -> Modifier.background(
+            if (palette.isDark) palette.orbGlassBottom else palette.bubbleSurface.copy(alpha = 0.80f),
+            shape,
+        )
+    }
     Box(
-        modifier.clip(RoundedCornerShape(14.dp))
-            .background(if (selected == true) Lime else containerColor ?: Color.Transparent)
-            .border(1.dp, if (selected == true) Lime else Stroke, RoundedCornerShape(14.dp))
+        modifier
+            .clip(shape)
+            .then(bgModifier)
+            .border(
+                1.dp,
+                if (isSelected) Color.Transparent else palette.orbBorder,
+                shape,
+            )
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description; if (selected != null) this.selected = selected }
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        DriftText(label, color = if (!enabled) Fog.copy(alpha = .55f) else if (selected == true) Night else Ink, size = 14, weight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        DriftText(
+            label,
+            color = when {
+                !enabled -> palette.muted.copy(alpha = 0.55f)
+                isSelected -> palette.onFocus
+                else -> palette.text
+            },
+            size = 14,
+            weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -131,34 +170,49 @@ internal fun SignalInput(
     enabled: Boolean = true,
     onDone: (() -> Unit)? = null,
 ) {
+    val palette = LocalDriftPalette.current
+    val shape = RoundedCornerShape(14.dp)
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
         singleLine = singleLine,
         enabled = enabled,
         textStyle = TextStyle(
-            color = Ink,
-            fontSize = if (big) 26.sp else 16.sp,
-            lineHeight = if (big) 36.sp else 24.sp,
+            color = palette.text,
+            fontSize = if (big) 24.sp else 15.sp,
+            lineHeight = if (big) 34.sp else 23.sp,
             fontFamily = DriftFonts.Sans,
             fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
         ),
-        cursorBrush = SolidColor(Lime),
+        cursorBrush = SolidColor(palette.focus),
         keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Done else ImeAction.Default),
         keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
-        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp)
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
             .semantics { contentDescription = hint }
-            .background(Night.copy(alpha = .55f), RoundedCornerShape(12.dp))
-            .border(1.dp, Stroke, RoundedCornerShape(12.dp))
+            .clip(shape)
+            .background(palette.surfaceElevated)
+            .border(1.dp, palette.orbBorder, shape)
             .padding(14.dp),
         decorationBox = { inner ->
-            Box { if (value.isEmpty()) DriftText(hint, color = Fog, size = if (big) 24 else 16); inner() }
+            Box {
+                if (value.isEmpty()) DriftText(hint, color = palette.muted, size = if (big) 22 else 15)
+                inner()
+            }
         },
     )
 }
 
 @Composable
-internal fun Chamber(title: String, onDismiss: () -> Unit, scrollable: Boolean = true, content: @Composable () -> Unit) {
+internal fun Chamber(
+    title: String,
+    onDismiss: () -> Unit,
+    scrollable: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val palette = LocalDriftPalette.current
+    val shape = RoundedCornerShape(28.dp)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -166,6 +220,7 @@ internal fun Chamber(title: String, onDismiss: () -> Unit, scrollable: Boolean =
         Box(
             Modifier
                 .fillMaxSize()
+                .background(if (palette.isDark) Color(0x99040812) else Color(0x55152236))
                 .safeDrawingPadding()
                 .pointerInput(onDismiss) { detectTapGestures { onDismiss() } },
             contentAlignment = Alignment.Center,
@@ -175,16 +230,28 @@ internal fun Chamber(title: String, onDismiss: () -> Unit, scrollable: Boolean =
                     .padding(16.dp)
                     .fillMaxWidth()
                     .heightIn(max = 680.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(Panel)
-                    .border(1.dp, Stroke, RoundedCornerShape(28.dp))
+                    .shadow(if (palette.isDark) 24.dp else 18.dp, shape, clip = false)
+                    .clip(shape)
+                    .background(palette.surface)
+                    .border(1.dp, palette.orbBorder, shape)
                     .pointerInput(Unit) { detectTapGestures { } }
                     .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    DriftText(title, size = 12, mono = true, color = Lime, weight = FontWeight.Bold)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    DriftText(
+                        title,
+                        size = 12,
+                        mono = true,
+                        color = palette.focus,
+                        weight = FontWeight.SemiBold,
+                        letterSpacing = 0.8.sp,
+                    )
                     OrbitAction("×", onDismiss, description = "关闭$title")
                 }
                 content()
@@ -194,9 +261,16 @@ internal fun Chamber(title: String, onDismiss: () -> Unit, scrollable: Boolean =
 }
 
 @Composable
-internal fun ConfirmChamber(title: String, body: String, confirm: String, busy: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+internal fun ConfirmChamber(
+    title: String,
+    body: String,
+    confirm: String,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
     Chamber(title, onDismiss) {
-        DriftText(body, size = 17)
+        DriftText(body, size = 16)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OrbitAction("取消", onDismiss, Modifier.weight(1f))
             OrbitAction(confirm, onConfirm, Modifier.weight(1f), selected = true, enabled = !busy)

@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.drift.todo.data.BackupFormatException
+import com.drift.todo.ui.theme.LocalDriftPalette
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,6 +57,7 @@ internal fun BackupChamber(
     onDismiss: () -> Unit,
 ) {
     var includeLocations by rememberSaveable { mutableStateOf(false) }
+    val palette = LocalDriftPalette.current
 
     Chamber("CARGO HOLD / 备份与迁移", onDismiss) {
         DriftText(
@@ -71,8 +73,9 @@ internal fun BackupChamber(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF0C1429))
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.surfaceElevated)
+                .border(1.dp, palette.orbBorder, RoundedCornerShape(16.dp))
                 .toggleable(
                     value = includeLocations,
                     enabled = !busy,
@@ -99,7 +102,7 @@ internal fun BackupChamber(
                 Modifier
                     .size(width = 46.dp, height = 26.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (includeLocations) Lime else Color(0xFF1A2742))
+                    .background(if (includeLocations) palette.focus else palette.switchOffTrack)
                     .padding(3.dp)
                     .clearAndSetSemantics { },
                 contentAlignment = if (includeLocations) Alignment.CenterEnd else Alignment.CenterStart,
@@ -108,7 +111,7 @@ internal fun BackupChamber(
                     Modifier
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(if (includeLocations) Color(0xFF050914) else Fog),
+                        .background(if (includeLocations) palette.onFocus else palette.switchOffThumb),
                 )
             }
         }

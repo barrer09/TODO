@@ -32,10 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,8 +60,8 @@ import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeRules
 import com.drift.todo.ui.semantics.DriftSemantics
-import com.drift.todo.ui.theme.DriftColorValues
-import com.drift.todo.ui.theme.DriftColors
+import com.drift.todo.ui.theme.DriftPalette
+import com.drift.todo.ui.theme.LocalDriftPalette
 import java.time.ZoneId
 import kotlin.math.PI
 import kotlin.math.cos
@@ -79,20 +79,6 @@ internal object DriftMotionConfig {
     var enabled: Boolean = true
 }
 
-// Decorative star dust stays in ambient nebula tones; Focus (Lime) is reserved for focus/today/primary action.
-private val NebulaStars = listOf(
-    Triple(0.11f, 0.14f, DriftColors.Info),
-    Triple(0.24f, 0.09f, DriftColors.Violet),
-    Triple(0.50f, 0.11f, Color(0xFF6BC6FF)),
-    Triple(0.80f, 0.13f, Color(0xFF94A8CE)),
-    Triple(0.90f, 0.26f, DriftColors.Info),
-    Triple(0.10f, 0.52f, Color(0xFF67DDC3)),
-    Triple(0.91f, 0.56f, DriftColors.Violet),
-    Triple(0.14f, 0.87f, Color(0xFF67DDC3)),
-    Triple(0.52f, 0.91f, Color(0xFF94A8CE)),
-    Triple(0.87f, 0.88f, Color(0xFF6BC6FF)),
-)
-
 private data class OrbSpec(
     val key: String,
     val name: String,
@@ -104,9 +90,9 @@ private data class OrbSpec(
 )
 
 /**
- * Two-level drifting nebula canvas:
- * - Level 1 ([selectedCategoryKey] == null): floating category orbs with aurora glow.
- * - Level 2 ([selectedCategoryKey] != null): floating task bubbles around a center focus ring.
+ * Style 03 "Mist & Glass" (幽蓝柔雾) two-level drifting nebula canvas:
+ * - Level 1 ([selectedCategoryKey] == null): translucent mist-glass category orbs on quiet rings.
+ * - Level 2 ([selectedCategoryKey] != null): floating task pills around a calm center focus ring.
  */
 @Composable
 fun DriftNebulaField(
@@ -122,6 +108,7 @@ fun DriftNebulaField(
     onSetFog: ((String, Boolean) -> Unit)? = null,
     animateMotion: Boolean = true,
 ) {
+    val palette = LocalDriftPalette.current
     val density = LocalDensity.current
     val motionEnv = rememberMotionEnvironment()
     val effectiveAnimate = DriftMotion.shouldAnimate(
@@ -169,7 +156,7 @@ fun DriftNebulaField(
                     key = cat.id,
                     name = cat.name,
                     symbol = cat.symbol,
-                    color = DriftColors.guardCategoryColor(cat.color, DriftColorValues.BUBBLE_SURFACE),
+                    color = palette.guardCategoryColor(cat.color),
                     count = catTasks.count { !FogRules.isFoggy(it, fogNow) },
                     highCount = catTasks.count {
                         it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow)
@@ -184,7 +171,7 @@ fun DriftNebulaField(
                 key = UncategorizedOrbKey,
                 name = "随手记",
                 symbol = "◇",
-                color = DriftColors.Info,
+                color = palette.info,
                 count = uncategorized.count { !FogRules.isFoggy(it, fogNow) },
                 highCount = uncategorized.count {
                     it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow)
@@ -194,16 +181,10 @@ fun DriftNebulaField(
         )
     }
 
-    val activeCategoryColor = remember(selectedCategoryKey, categories) {
-        categories.firstOrNull { it.id == selectedCategoryKey }
-            ?.let { DriftColors.guardCategoryColor(it.color, DriftColorValues.CANVAS_DEEP) }
-            ?: DriftColors.Info
-    }
-
     val center = Offset(fieldSize.width / 2f, fieldSize.height / 2f)
     val focusRadiusPx = with(density) {
-        val maxFit = (min(fieldSize.width, fieldSize.height) * 0.24f).coerceAtLeast(1f)
-        if (fieldSize.width > 0 && fieldSize.height > 0) min(86.dp.toPx(), maxFit) else 86.dp.toPx()
+        val maxFit = (min(fieldSize.width, fieldSize.height) * 0.25f).coerceAtLeast(1f)
+        if (fieldSize.width > 0 && fieldSize.height > 0) min(92.dp.toPx(), maxFit) else 92.dp.toPx()
     }
 
     val highTasks = visibleTasks.filter { it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow) }
@@ -244,7 +225,6 @@ fun DriftNebulaField(
         }
     }
 
-    // Clamp pan offset whenever the layout shrinks.
     LaunchedEffect(maxPanX, maxPanY) {
         panOffset = Offset(
             panOffset.x.coerceIn(-maxPanX, maxPanX),
@@ -257,7 +237,6 @@ fun DriftNebulaField(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(DriftColors.CanvasDeep)
             .clipToBounds()
             .onSizeChanged { fieldSize = it }
             .then(
@@ -276,9 +255,9 @@ fun DriftNebulaField(
                 },
             ),
     ) {
-        NebulaBackdrop(
+        MistBackdrop(
+            palette = palette,
             isLevel2 = selectedCategoryKey != null,
-            accentColor = activeCategoryColor,
             center = visualCenter,
             focusRadiusPx = focusRadiusPx,
             outerRingRadii = outerLayout.slots.map { it.radius }.distinct(),
@@ -289,6 +268,7 @@ fun DriftNebulaField(
             when {
                 selectedCategoryKey == null && !searching -> {
                     CategoryOrbLayer(
+                        palette = palette,
                         orbs = orbs,
                         fieldSize = fieldSize,
                         timeProvider = { timeSec },
@@ -303,12 +283,13 @@ fun DriftNebulaField(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(emptyTitle, color = DriftColors.Text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        Text(emptyHint, color = DriftColors.Muted, fontSize = 13.sp)
+                        Text(emptyTitle, color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text(emptyHint, color = palette.muted, fontSize = 13.sp)
                     }
                 }
                 else -> {
                     TaskBubbleLayer(
+                        palette = palette,
                         tasks = visibleTasks,
                         highTasks = highTasks,
                         outerTasks = outerTasks,
@@ -349,78 +330,64 @@ fun DriftNebulaField(
 }
 
 @Composable
-private fun NebulaBackdrop(
+private fun MistBackdrop(
+    palette: DriftPalette,
     isLevel2: Boolean,
-    accentColor: Color,
     center: Offset,
     focusRadiusPx: Float,
     outerRingRadii: List<Float>,
     modifier: Modifier = Modifier,
 ) {
-    val dash = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 14f), 0f) }
     Canvas(modifier) {
         val w = size.width
         val h = size.height
 
-        // Ambient multi-glow nebula backdrop (no Focus Lime on decorative glows).
-        drawCircle(
-            Brush.radialGradient(listOf(Color(0xFF8587FF).copy(alpha = 0.24f), Color.Transparent), Offset(w * 0.24f, h * 0.34f), w * 0.58f),
-            radius = w * 0.58f,
-            center = Offset(w * 0.24f, h * 0.34f),
-        )
-        drawCircle(
-            Brush.radialGradient(listOf(Color(0xFF67DDC3).copy(alpha = 0.20f), Color.Transparent), Offset(w * 0.32f, h * 0.74f), w * 0.55f),
-            radius = w * 0.55f,
-            center = Offset(w * 0.32f, h * 0.74f),
-        )
-        drawCircle(
-            Brush.radialGradient(listOf(Color(0xFF6BC6FF).copy(alpha = 0.18f), Color.Transparent), Offset(w * 0.74f, h * 0.28f), w * 0.50f),
-            radius = w * 0.50f,
-            center = Offset(w * 0.74f, h * 0.28f),
-        )
-
         if (isLevel2) {
             drawCircle(
-                Brush.radialGradient(listOf(DriftColors.Focus.copy(alpha = 0.12f), Color.Transparent), center, focusRadiusPx),
+                Brush.radialGradient(
+                    listOf(palette.focus.copy(alpha = if (palette.isDark) 0.13f else 0.10f), Color.Transparent),
+                    center,
+                    focusRadiusPx,
+                ),
                 radius = focusRadiusPx,
                 center = center,
             )
-            // C7: FocusRing uses elevated alpha (0.56) so boundary contrast exceeds 3:1.
             drawCircle(
-                DriftColors.FocusRing,
+                palette.focusRing,
                 radius = focusRadiusPx,
                 center = center,
-                style = Stroke(1.5.dp.toPx(), pathEffect = dash),
+                style = Stroke(1.dp.toPx()),
             )
             val rings = outerRingRadii.ifEmpty { listOf(min(w, h) * 0.42f) }
             rings.forEach { radius ->
                 drawCircle(
-                    accentColor.copy(alpha = 0.26f),
+                    palette.orbitLine,
                     radius = radius,
                     center = center,
-                    style = Stroke(1.dp.toPx(), pathEffect = dash),
+                    style = Stroke(1.dp.toPx()),
                 )
             }
         } else {
             val c = Offset(w / 2f, h / 2f)
-            // Level 1 decorative rings use ambient Violet/Info/Line rather than Focus Lime.
-            drawCircle(DriftColors.Violet.copy(alpha = 0.24f), radius = min(w, h) * 0.42f, center = c, style = Stroke(1.dp.toPx(), pathEffect = dash))
-            drawCircle(DriftColors.Info.copy(alpha = 0.24f), radius = min(w, h) * 0.28f, center = c, style = Stroke(1.dp.toPx(), pathEffect = dash))
-            drawCircle(DriftColors.Line.copy(alpha = 0.18f), radius = min(w, h) * 0.13f, center = c)
-            drawCircle(DriftColors.Line.copy(alpha = 0.55f), radius = min(w, h) * 0.13f, center = c, style = Stroke(1.dp.toPx()))
-        }
-
-        // Static twinkling star dust (no connecting lines between orbs).
-        NebulaStars.forEachIndexed { i, (rx, ry, color) ->
-            val pt = Offset(w * rx, h * ry)
-            drawCircle(color.copy(alpha = 0.22f), radius = (5 + (i % 3) * 2).dp.toPx(), center = pt)
-            drawCircle(color.copy(alpha = 0.85f), radius = (1.4f + (i % 2) * 0.6f).dp.toPx(), center = pt)
+            drawCircle(
+                palette.orbitLine,
+                radius = min(w, h) * 0.42f,
+                center = c,
+                style = Stroke(1.dp.toPx()),
+            )
+            drawCircle(
+                palette.orbitLine,
+                radius = min(w, h) * 0.25f,
+                center = c,
+                style = Stroke(1.dp.toPx()),
+            )
         }
     }
 }
 
 @Composable
 private fun CategoryOrbLayer(
+    palette: DriftPalette,
     orbs: List<OrbSpec>,
     fieldSize: IntSize,
     timeProvider: () -> Float,
@@ -443,10 +410,11 @@ private fun CategoryOrbLayer(
     val rows = ((orbs.size + cols - 1) / cols).coerceAtLeast(1)
     val cellW = w / cols
     val cellH = h / rows
-    val maxOrbPx = (min(cellW, cellH) * 0.78f).coerceAtLeast(with(density) { 68.dp.toPx() })
+    val maxOrbPx = (min(cellW, cellH) * 0.78f).coerceAtLeast(with(density) { 74.dp.toPx() })
 
     orbs.forEachIndexed { index, orb ->
-        val desiredOrbPx = with(density) { (96 + min(28, orb.count * 6)).dp.toPx() }
+        val isEmpty = orb.count == 0 && orb.fogCount == 0
+        val desiredOrbPx = with(density) { (102 + min(30, orb.count * 7)).dp.toPx() }
         val orbPx = min(desiredOrbPx, maxOrbPx)
         val orbDp = with(density) { orbPx.toDp() }
         val anchor = remember(index, orbs.size, cols, rows, w, h, orbPx) {
@@ -459,7 +427,7 @@ private fun CategoryOrbLayer(
             val x = if (cols == 1) w / 2f else padX + usableW * (col + 0.5f) / cols
             val y = if (rows == 1) h / 2f else padY + usableH * (row + 0.5f) / rows
             val stagger = if (cols == 2 && rows > 1) {
-                if (row % 2 == 1) orbPx * 0.10f else -orbPx * 0.10f
+                if (row % 2 == 1) orbPx * 0.12f else -orbPx * 0.12f
             } else {
                 0f
             }
@@ -469,15 +437,12 @@ private fun CategoryOrbLayer(
             )
         }
 
-        val ampPx = min(maxAmpPx, (min(cellW, cellH) - orbPx).coerceAtLeast(0f) * 0.28f)
+        val ampPx = min(maxAmpPx, (min(cellW, cellH) - orbPx).coerceAtLeast(0f) * 0.25f)
         val isDrifting = index in driftingIndices
-
-        val haloSize = orbDp + 26.dp
-        val haloPx = with(density) { haloSize.toPx() }
 
         Box(
             Modifier
-                .offset { IntOffset((anchor.x - haloPx / 2f).roundToInt(), (anchor.y - haloPx / 2f).roundToInt()) }
+                .offset { IntOffset((anchor.x - orbPx / 2f).roundToInt(), (anchor.y - orbPx / 2f).roundToInt()) }
                 .then(
                     if (isDrifting) {
                         Modifier.graphicsLayer {
@@ -489,53 +454,85 @@ private fun CategoryOrbLayer(
                         Modifier
                     },
                 )
-                .size(haloSize),
+                .size(orbDp)
+                .then(
+                    if (!palette.isDark) {
+                        Modifier.shadow(
+                            if (isEmpty) 6.dp else 12.dp,
+                            CircleShape,
+                            ambientColor = Color(0x221B3250),
+                            spotColor = Color(0x1E1B3250),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = if (isEmpty) {
+                            listOf(palette.orbGlassTop.copy(alpha = palette.orbGlassTop.alpha * 0.78f), palette.orbGlassBottom)
+                        } else {
+                            listOf(palette.orbGlassTop, palette.orbGlassBottom)
+                        },
+                        start = Offset(0f, 0f),
+                        end = Offset(orbPx, orbPx),
+                    ),
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (isEmpty) palette.orbEmptyBorder else palette.orbBorder,
+                    shape = CircleShape,
+                )
+                .clickable(onClickLabel = DriftSemantics.openOrb(orb.name), role = Role.Button) { onSelectCategory(orb.key) }
+                .semantics {
+                    contentDescription = DriftSemantics.orb(
+                        orb.symbol, orb.name, orb.count, orb.highCount, orb.fogCount,
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
-            // Soft outer neon bloom.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            listOf(orb.color.copy(alpha = if (orb.count > 0) 0.42f else 0.18f), Color.Transparent),
-                        ),
-                        CircleShape,
+            // Subtle upper-left category mist tint inside every glass dewdrop (gentler when empty).
+            Canvas(Modifier.fillMaxSize().clearAndSetSemantics { }) {
+                val tintAlpha = when {
+                    palette.isDark && !isEmpty -> 0.24f
+                    palette.isDark -> 0.14f
+                    !isEmpty -> 0.18f
+                    else -> 0.11f
+                }
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(orb.color.copy(alpha = tintAlpha), Color.Transparent),
+                        center = Offset(size.width * 0.30f, size.height * 0.25f),
+                        radius = size.width * 0.74f,
                     ),
-            )
+                )
+            }
             Column(
-                Modifier
-                    .size(orbDp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.White.copy(alpha = 0.24f),
-                                0.36f to orb.color.copy(alpha = 0.42f),
-                                0.82f to Color(0xFF0C142A).copy(alpha = 0.92f),
-                                1.0f to Color(0xFF0C142A).copy(alpha = 0.96f),
-                            ),
-                        ),
-                    )
-                    .border(2.dp, orb.color.copy(alpha = if (orb.count > 0) 0.95f else 0.65f), CircleShape)
-                    .clickable(onClickLabel = DriftSemantics.openOrb(orb.name), role = Role.Button) { onSelectCategory(orb.key) }
-                    .semantics {
-                        contentDescription = DriftSemantics.orb(
-                            orb.symbol, orb.name, orb.count, orb.highCount, orb.fogCount,
-                        )
-                    }
-                    .padding(10.dp),
+                Modifier.padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(orb.symbol, color = orb.color, fontSize = 18.sp)
-                Text(orb.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (isEmpty) orb.color.copy(alpha = 0.72f) else orb.color),
+                )
+                Text(
+                    orb.name,
+                    color = if (isEmpty) palette.text.copy(alpha = 0.86f) else palette.text,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     text = "${orb.count} 件" + (if (orb.highCount > 0) " · ${orb.highCount} 优先" else "") +
                         (if (orb.fogCount > 0) " · ${orb.fogCount} 雾" else ""),
-                    color = if (orb.highCount > 0) DriftColors.Focus else Color(0xFFDCE6FF),
+                    color = if (orb.highCount > 0) palette.focus else palette.muted,
                     fontSize = 11.sp,
-                    fontWeight = if (orb.highCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (orb.highCount > 0) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,
                 )
             }
@@ -545,6 +542,7 @@ private fun CategoryOrbLayer(
 
 @Composable
 private fun TaskBubbleLayer(
+    palette: DriftPalette,
     tasks: List<TaskItem>,
     highTasks: List<TaskItem>,
     outerTasks: List<TaskItem>,
@@ -580,15 +578,17 @@ private fun TaskBubbleLayer(
 
     if (allowFocusDrag) {
         Text(
-            "✦ 优先焦点",
-            color = DriftColors.Focus.copy(alpha = 0.85f),
+            "优先焦点",
+            color = palette.focus.copy(alpha = 0.90f),
             fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 1.5.sp,
             modifier = Modifier
                 .clearAndSetSemantics { }
                 .offset {
                     IntOffset(
-                        (center.x - with(density) { 28.dp.toPx() }).roundToInt(),
-                        (center.y - focusRadiusPx + with(density) { 8.dp.toPx() }).roundToInt(),
+                        (center.x - with(density) { 26.dp.toPx() }).roundToInt(),
+                        (center.y - focusRadiusPx + with(density) { 14.dp.toPx() }).roundToInt(),
                     )
                 },
         )
@@ -596,13 +596,11 @@ private fun TaskBubbleLayer(
 
     tasks.forEachIndexed { idx, task ->
         val rawCatColor = categories.firstOrNull { it.id == task.categoryId }?.color
-        val catColor = rawCatColor?.let { DriftColors.guardCategoryColor(it, DriftColorValues.BUBBLE_SURFACE) }
-            ?: DriftColors.Info
+        val catColor = rawCatColor?.let { palette.guardCategoryColor(it) } ?: palette.info
         val foggy = FogRules.isFoggy(task, now)
         val overdue = TimeRules.isOverdue(task, now, zone)
         val landingNote = TimeRules.landingNote(task, now, zone)
         val isHigh = task.priority == Priority.HIGH && !task.isCompleted && !foggy
-        val accent = if (isHigh) DriftColors.Focus else catColor
         val hiIdx = if (isHigh) highIndexById[task.id] ?: 0 else -1
         val outerIdx = if (!isHigh || !allowFocusDrag) outerIndexById[task.id] ?: 0 else -1
 
@@ -622,7 +620,7 @@ private fun TaskBubbleLayer(
                     val step = if (highTasks.size <= 1) 0f else (hiIdx - (highTasks.size - 1) / 2f)
                     val spacing = min(
                         with(density) { 52.dp.toPx() },
-                        (focusRadiusPx * 1.6f) / highTasks.size.coerceAtLeast(1),
+                        (focusRadiusPx * 1.55f) / highTasks.size.coerceAtLeast(1),
                     )
                     Offset(center.x, center.y + step * spacing)
                 } else {
@@ -646,7 +644,7 @@ private fun TaskBubbleLayer(
         val anchor = customAnchors[task.id] ?: defaultAnchor
         val isDragging = draggingTaskId == task.id
         val isDrifting = idx in driftingIndices
-        val desiredAmpPx = with(density) { if (isHigh) 6.dp.toPx() else 10.dp.toPx() }
+        val desiredAmpPx = with(density) { if (isHigh) 5.dp.toPx() else 9.dp.toPx() }
 
         val currentAnchor by rememberUpdatedState(anchor)
         val currentW by rememberUpdatedState(w)
@@ -660,17 +658,30 @@ private fun TaskBubbleLayer(
         val categoryName = categories.firstOrNull { it.id == task.categoryId }?.name ?: "随手记"
 
         var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
+        val pillShape = RoundedCornerShape(999.dp)
 
         val borderColor = when {
-            task.isCompleted -> DriftColors.Line
-            foggy -> DriftColors.CompletedText.copy(alpha = 0.65f)
-            overdue -> DriftColors.Alert
-            else -> accent.copy(alpha = 0.90f)
+            task.isCompleted -> palette.orbBorder
+            foggy -> palette.pillFogBorder
+            overdue -> palette.alert.copy(alpha = 0.85f)
+            isHigh -> palette.pillHighBorder
+            else -> palette.pillBorder
         }
         val ringBorderColor = when {
             task.isCompleted -> catColor
-            overdue -> DriftColors.Alert
-            else -> accent
+            overdue -> palette.alert
+            isHigh -> palette.focus
+            foggy -> palette.pillCheckRing.copy(alpha = 0.55f)
+            else -> palette.pillCheckRing
+        }
+        val pillBgModifier = when {
+            foggy -> Modifier.background(palette.pillFogFill, pillShape)
+            overdue -> Modifier.background(palette.pillOverdueFill, pillShape)
+            isHigh -> Modifier.background(
+                Brush.linearGradient(listOf(palette.pillHighFillTop, palette.pillHighFillBottom)),
+                pillShape,
+            )
+            else -> Modifier.background(palette.pillFill, pillShape)
         }
 
         Column(
@@ -680,7 +691,7 @@ private fun TaskBubbleLayer(
                     IntOffset((anchor.x - bubbleSize.width / 2f).roundToInt(), (anchor.y - bubbleSize.height / 2f).roundToInt())
                 }
                 .graphicsLayer {
-                    alpha = if (foggy) 0.52f else 1f
+                    alpha = if (foggy) 0.72f else 1f
                     if (isDragging || !isDrifting) {
                         translationX = 0f
                         translationY = 0f
@@ -730,12 +741,19 @@ private fun TaskBubbleLayer(
         ) {
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(DriftColors.BubbleSurface.copy(alpha = 0.92f))
+                    .then(
+                        if (!foggy && !palette.isDark) {
+                            Modifier.shadow(8.dp, pillShape, ambientColor = Color(0x20152236), spotColor = Color(0x1C152236))
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clip(pillShape)
+                    .then(pillBgModifier)
                     .border(
-                        if (overdue) 2.dp else 1.5.dp,
+                        if (overdue) 1.5.dp else 1.dp,
                         borderColor,
-                        RoundedCornerShape(999.dp),
+                        pillShape,
                     )
                     .clickable(onClickLabel = DriftSemantics.openTask(task.title), role = Role.Button) { onTaskClick(task.id) }
                     .semantics(mergeDescendants = false) {
@@ -749,7 +767,7 @@ private fun TaskBubbleLayer(
                             foggy = foggy,
                         )
                     }
-                    .padding(start = 2.dp, end = 14.dp),
+                    .padding(start = 2.dp, end = 15.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -772,20 +790,20 @@ private fun TaskBubbleLayer(
                 ) {
                     Box(
                         Modifier
-                            .size(18.dp)
+                            .size(17.dp)
                             .clip(CircleShape)
                             .background(if (task.isCompleted) catColor else Color.Transparent)
-                            .border(2.dp, ringBorderColor, CircleShape),
+                            .border(1.5.dp, ringBorderColor, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (task.isCompleted) {
-                            Text("✓", color = DriftColors.CanvasDeep, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("✓", color = palette.onFocus, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
                 Text(
                     text = task.title.ifBlank { "未命名事项" },
-                    color = if (task.isCompleted || foggy) DriftColors.CompletedText else DriftColors.Text,
+                    color = if (task.isCompleted || foggy) palette.completedText else palette.text,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
@@ -797,26 +815,26 @@ private fun TaskBubbleLayer(
                 val label = if (dueLabel != null) "◷ $dueLabel · $landingNote" else "! $landingNote"
                 Text(
                     label,
-                    color = DriftColors.Alert,
+                    color = palette.alert,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(top = 3.dp),
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             } else if (dueLabel != null) {
                 val label = if (landingNote != null) "◷ $dueLabel · $landingNote" else "◷ $dueLabel"
                 Text(
                     label,
-                    color = DriftColors.Muted,
+                    color = if (isHigh) palette.focus else palette.muted,
                     fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 3.dp),
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
             if (foggy) {
                 Text(
                     "◌ 在雾里",
-                    color = DriftColors.CompletedText,
+                    color = palette.completedText,
                     fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 3.dp),
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }

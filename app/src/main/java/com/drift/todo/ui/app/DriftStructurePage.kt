@@ -22,7 +22,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.drift.todo.ui.theme.LocalDriftPalette
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -59,6 +61,7 @@ internal fun DriftStructurePage(
 ) {
     val zone = remember { ZoneId.systemDefault() }
     val now = System.currentTimeMillis()
+    val palette = LocalDriftPalette.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -66,7 +69,7 @@ internal fun DriftStructurePage(
         Column(
             Modifier
                 .fillMaxSize()
-                .background(Color(0xFF050914))
+                .background(Brush.verticalGradient(listOf(palette.background, palette.backgroundMid, palette.canvasDeep)))
                 .safeDrawingPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -123,6 +126,7 @@ private fun StructureTaskRow(
     onSetFog: ((String, Boolean) -> Unit)?,
     now: Long,
 ) {
+    val palette = LocalDriftPalette.current
     val foggy = FogRules.isFoggy(task, now)
     val overdue = TimeRules.isOverdue(task, now, zone)
     val note = TimeRules.landingNote(task, now, zone)
@@ -130,7 +134,7 @@ private fun StructureTaskRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF0C1429))
+            .background(palette.surface)
             .border(if (overdue) 1.5.dp else 1.dp, if (overdue) Coral else Stroke, RoundedCornerShape(16.dp))
             .padding(start = 4.dp, top = 4.dp, bottom = 4.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -157,10 +161,10 @@ private fun StructureTaskRow(
                     .size(20.dp)
                     .clip(CircleShape)
                     .background(if (task.isCompleted) Lime else Color.Transparent)
-                    .border(2.dp, if (task.isCompleted) Lime else Stroke, CircleShape),
+                    .border(2.dp, if (task.isCompleted) Lime else palette.pillCheckRing, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                if (task.isCompleted) DriftText("✓", size = 12, color = Night, weight = FontWeight.Bold)
+                if (task.isCompleted) DriftText("✓", size = 12, color = OnFocus, weight = FontWeight.Bold)
             }
         }
         Column(
@@ -185,7 +189,7 @@ private fun StructureTaskRow(
             DriftText(
                 task.title.ifBlank { "未命名事项" },
                 size = 16,
-                color = if (task.isCompleted || foggy) Color(0xFF8296B5) else Ink,
+                color = if (task.isCompleted || foggy) CompletedInk else Ink,
                 weight = FontWeight.Medium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

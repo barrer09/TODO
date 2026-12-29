@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.drift.todo.domain.UpdateRelease
 import com.drift.todo.domain.UpdateRules
+import com.drift.todo.ui.theme.LocalDriftPalette
 import java.io.File
 
 internal sealed interface UpdateUiState {
@@ -242,12 +243,13 @@ internal fun UpdateChamber(
 
 @Composable
 private fun ReleaseSummaryCard(release: UpdateRelease) {
+    val palette = LocalDriftPalette.current
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0C1429))
-            .border(1.dp, Stroke, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.surfaceElevated)
+            .border(1.dp, Stroke, RoundedCornerShape(16.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

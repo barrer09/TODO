@@ -188,6 +188,23 @@ class DriftAppFlowTest {
     }
 
     @Test
+    fun appearanceModeSwitchIsVisibleInHelpAndPersistsLightDarkSystem() {
+        val prefs = compose.activity.getSharedPreferences("drift_preferences", Context.MODE_PRIVATE)
+        compose.onNodeWithContentDescription("使用指引").performClick()
+        waitFor(hasContentDescription("外观模式：白天"))
+
+        compose.onNodeWithContentDescription("外观模式：白天").performClick()
+        compose.runOnIdle { assertEquals("LIGHT", prefs.getString("theme_mode", null)) }
+
+        compose.onNodeWithContentDescription("外观模式：暗黑").performClick()
+        compose.runOnIdle { assertEquals("DARK", prefs.getString("theme_mode", null)) }
+
+        compose.onNodeWithContentDescription("外观模式：跟随系统").performClick()
+        compose.runOnIdle { assertEquals("SYSTEM", prefs.getString("theme_mode", null)) }
+        compose.onNodeWithContentDescription("关闭FLIGHT MANUAL / 使用指引").performClick()
+    }
+
+    @Test
     fun deletedTaskWaitsInTheTrashPageAndComesBackWithoutTheInMemoryUndo() {
         val token = "trash-${UUID.randomUUID().toString().take(12)}"
         val title = "$token 待删掉"

@@ -156,7 +156,7 @@ private fun DayCell(
         DriftText(
             day,
             size = 14,
-            color = if (isSelected) Night else Ink,
+            color = if (isSelected) OnFocus else Ink,
             weight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1,
             softWrap = false,

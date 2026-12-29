@@ -6,28 +6,27 @@ import org.junit.Test
 
 class DriftColorRulesTest {
     @Test
-    fun coreContrastFloorsMeetWcagTargets() {
-        // Non-text boundary: Line must be >= 3:1 against Background, Surface, and BubbleSurface.
+    fun darkMistPaletteContrastFloorsMeetWcagTargets() {
         val lineOnBg = DriftColorRules.contrastRatio(DriftColorValues.LINE, DriftColorValues.BACKGROUND)
         val lineOnSurface = DriftColorRules.contrastRatio(DriftColorValues.LINE, DriftColorValues.SURFACE)
         val lineOnBubble = DriftColorRules.contrastRatio(DriftColorValues.LINE, DriftColorValues.BUBBLE_SURFACE)
-        assertTrue("Line on Background was $lineOnBg", lineOnBg >= 3.0)
-        assertTrue("Line on Surface was $lineOnSurface", lineOnSurface >= 3.0)
-        assertTrue("Line on BubbleSurface was $lineOnBubble", lineOnBubble >= 3.0)
+        assertTrue("Dark Line on Background was $lineOnBg", lineOnBg >= 3.0)
+        assertTrue("Dark Line on Surface was $lineOnSurface", lineOnSurface >= 3.0)
+        assertTrue("Dark Line on BubbleSurface was $lineOnBubble", lineOnBubble >= 3.0)
 
-        // Focus ring: semi-transparent Focus over CanvasDeep must be >= 3:1.
         val focusRing = DriftColorRules.withAlpha(DriftColorValues.FOCUS, DriftColorValues.FOCUS_RING_ALPHA)
         val focusRingContrast = DriftColorRules.contrastRatio(focusRing, DriftColorValues.CANVAS_DEEP)
-        assertTrue("FocusRing on CanvasDeep was $focusRingContrast", focusRingContrast >= 3.0)
+        assertTrue("Dark FocusRing on CanvasDeep was $focusRingContrast", focusRingContrast >= 3.0)
 
-        // Completed task title text (#8296B5) on BubbleSurface must be >= 4.5:1 (AA for 13sp text).
         val completedOnBubble = DriftColorRules.contrastRatio(
             DriftColorValues.COMPLETED_TEXT,
             DriftColorValues.BUBBLE_SURFACE,
         )
-        assertTrue("CompletedText on BubbleSurface was $completedOnBubble", completedOnBubble >= 4.5)
+        assertTrue("Dark CompletedText on BubbleSurface was $completedOnBubble", completedOnBubble >= 4.5)
 
-        // Core text and role accents on Surface/Background must stay well above 4.5:1.
+        val onFocusContrast = DriftColorRules.contrastRatio(DriftColorValues.ON_FOCUS, DriftColorValues.FOCUS)
+        assertTrue("Dark OnFocus on Focus was $onFocusContrast", onFocusContrast >= 4.5)
+
         listOf(
             DriftColorValues.TEXT,
             DriftColorValues.MUTED,
@@ -37,32 +36,80 @@ class DriftColorRulesTest {
             DriftColorValues.VIOLET,
         ).forEach { ink ->
             val ratio = DriftColorRules.contrastRatio(ink, DriftColorValues.SURFACE)
-            assertTrue("Ink 0x${ink.toString(16)} contrast on Surface was $ratio", ratio >= 4.5)
+            assertTrue("Dark ink 0x${ink.toString(16)} contrast on Surface was $ratio", ratio >= 4.5)
         }
     }
 
     @Test
-    fun categoryColorGuardrailLiftsDarkAndTranslucentColorsAboveThreeToOne() {
-        val trickyInputs = listOf(
-            0xFF000000L, // pure black
-            0xFF0D1422L, // nearly matching bubble surface
-            0xFF281216L, // dark maroon
-            0xFF102418L, // dark forest
-            0x338587FFL, // translucent violet
-            0x00000000L, // fully transparent black
+    fun lightMistPaletteContrastFloorsMeetWcagTargets() {
+        val lineOnBg = DriftColorRules.contrastRatio(DriftLightColorValues.LINE, DriftLightColorValues.BACKGROUND)
+        val lineOnSurface = DriftColorRules.contrastRatio(DriftLightColorValues.LINE, DriftLightColorValues.SURFACE)
+        val lineOnBubble = DriftColorRules.contrastRatio(DriftLightColorValues.LINE, DriftLightColorValues.BUBBLE_SURFACE)
+        assertTrue("Light Line on Background was $lineOnBg", lineOnBg >= 3.0)
+        assertTrue("Light Line on Surface was $lineOnSurface", lineOnSurface >= 3.0)
+        assertTrue("Light Line on BubbleSurface was $lineOnBubble", lineOnBubble >= 3.0)
+
+        val focusRing = DriftColorRules.withAlpha(DriftLightColorValues.FOCUS, DriftLightColorValues.FOCUS_RING_ALPHA)
+        val focusRingContrast = DriftColorRules.contrastRatio(focusRing, DriftLightColorValues.BACKGROUND)
+        assertTrue("Light FocusRing on Background was $focusRingContrast", focusRingContrast >= 3.0)
+
+        val completedOnBubble = DriftColorRules.contrastRatio(
+            DriftLightColorValues.COMPLETED_TEXT,
+            DriftLightColorValues.BUBBLE_SURFACE,
         )
-        trickyInputs.forEach { raw ->
-            val guarded = DriftColorRules.guardCategoryColor(raw, DriftColorValues.BUBBLE_SURFACE)
-            val alpha = (guarded ushr 24) and 0xFF
-            assertEquals("Guarded color must be opaque", 0xFFL, alpha)
-            val ratio = DriftColorRules.contrastRatio(guarded, DriftColorValues.BUBBLE_SURFACE)
-            assertTrue("Guarded 0x${raw.toString(16)} -> 0x${guarded.toString(16)} contrast was $ratio", ratio >= 3.0)
+        assertTrue("Light CompletedText on BubbleSurface was $completedOnBubble", completedOnBubble >= 4.5)
+
+        val onFocusContrast = DriftColorRules.contrastRatio(DriftLightColorValues.ON_FOCUS, DriftLightColorValues.FOCUS)
+        assertTrue("Light OnFocus on Focus was $onFocusContrast", onFocusContrast >= 4.5)
+
+        listOf(
+            DriftLightColorValues.TEXT,
+            DriftLightColorValues.MUTED,
+            DriftLightColorValues.FOCUS,
+            DriftLightColorValues.ALERT,
+            DriftLightColorValues.INFO,
+            DriftLightColorValues.VIOLET,
+        ).forEach { ink ->
+            val ratio = DriftColorRules.contrastRatio(ink, DriftLightColorValues.SURFACE)
+            assertTrue("Light ink 0x${ink.toString(16)} contrast on Surface was $ratio", ratio >= 4.5)
         }
     }
 
     @Test
-    fun defaultCategoryPaletteAlreadyClearsGuardrailUnchanged() {
-        val palette = listOf(0xFF8587FFL, 0xFFFF987CL, 0xFF67DDC3L, 0xFFD7FF3FL, 0xFFC39BFFL, 0xFF6BC6FFL)
+    fun categoryColorGuardrailProtectsBothDarkAndLightSurfaces() {
+        val darkInputs = listOf(
+            0xFF000000L,
+            0xFF0D1422L,
+            0xFF281216L,
+            0xFF102418L,
+            0x338587FFL,
+            0x00000000L,
+        )
+        darkInputs.forEach { raw ->
+            val guarded = DriftColorRules.guardCategoryColor(raw, DriftColorValues.BUBBLE_SURFACE)
+            assertEquals("Dark guarded color must be opaque", 0xFFL, (guarded ushr 24) and 0xFF)
+            val ratio = DriftColorRules.contrastRatio(guarded, DriftColorValues.BUBBLE_SURFACE)
+            assertTrue("Dark guarded 0x${raw.toString(16)} -> 0x${guarded.toString(16)} ratio=$ratio", ratio >= 3.0)
+        }
+
+        val lightInputs = listOf(
+            0xFFFFFFFFL,
+            0xFFF0F4FAL,
+            0xFFD7FF3FL, // legacy bright lime on white surface
+            0xFFA8DFDCL, // pale celadon on white surface
+            0x336BC6FFL, // translucent cyan
+        )
+        lightInputs.forEach { raw ->
+            val guarded = DriftColorRules.guardCategoryColor(raw, DriftLightColorValues.BUBBLE_SURFACE)
+            assertEquals("Light guarded color must be opaque", 0xFFL, (guarded ushr 24) and 0xFF)
+            val ratio = DriftColorRules.contrastRatio(guarded, DriftLightColorValues.BUBBLE_SURFACE)
+            assertTrue("Light guarded 0x${raw.toString(16)} -> 0x${guarded.toString(16)} ratio=$ratio", ratio >= 3.0)
+        }
+    }
+
+    @Test
+    fun mistCategoryPaletteClearsDarkGuardrailUnchanged() {
+        val palette = listOf(0xFF8AB0EEL, 0xFFD6A69EL, 0xFF90D2C4L, 0xFFA8DFDCL, 0xFFB4B8E8L, 0xFF8CC4E8L)
         palette.forEach { color ->
             assertEquals(color, DriftColorRules.guardCategoryColor(color, DriftColorValues.BUBBLE_SURFACE))
             assertTrue(DriftColorRules.contrastRatio(color, DriftColorValues.BUBBLE_SURFACE) >= 3.0)

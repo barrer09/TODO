@@ -83,7 +83,8 @@ import com.drift.todo.domain.LandingPoint
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TimeRules
-import com.drift.todo.ui.theme.DriftColors
+import com.drift.todo.ui.theme.DriftPalette
+import com.drift.todo.ui.theme.LocalDriftPalette
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -131,6 +132,7 @@ fun DriftTaskField(
     onCompleteTask: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalDriftPalette.current
     val zone = remember { ZoneId.systemDefault() }
     val today = LocalDate.now(zone)
     val todayDay = today.toEpochDay().toDouble()
@@ -149,8 +151,8 @@ fun DriftTaskField(
     var drag by remember { mutableStateOf<FieldDrag?>(null) }
     var feedback by remember { mutableStateOf("") }
     val dropZones = remember { mutableStateMapOf<String, DropZone>() }
-    val lanes = remember(tasks, categories, zone, dayWidth) {
-        makeLanes(tasks, categories, zone, (TaskWidth.value + 20f) / dayWidth.value)
+    val lanes = remember(tasks, categories, zone, dayWidth, palette) {
+        makeLanes(tasks, categories, zone, (TaskWidth.value + 20f) / dayWidth.value, palette)
     }
     val unscheduled = remember(tasks, zone) { tasks.filter { TimeRules.localDateOf(it, zone) == null } }
     val dates = remember(tasks, zone) {
@@ -235,21 +237,21 @@ fun DriftTaskField(
     }
 
     Box(
-        modifier = modifier.fillMaxSize().background(DriftColors.Background).clipToBounds()
+        modifier = modifier.fillMaxSize().background(palette.background).clipToBounds()
             .onSizeChanged { fieldSize = it }
             .onGloballyPositioned { rootOrigin = it.positionInRoot() },
     ) {
-        StarDust(Modifier.fillMaxSize())
+        StarDust(palette, Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("时间原野", color = DriftColors.Text, fontSize = 19.sp, fontWeight = FontWeight.Medium)
+                    Text("时间原野", color = palette.text, fontSize = 19.sp, fontWeight = FontWeight.Medium)
                     Text(
                         LocalDate.ofEpochDay(ceil(viewStart).toLong()).format(DateLabel),
-                        color = DriftColors.Muted, fontSize = 12.sp,
+                        color = palette.muted, fontSize = 12.sp,
                     )
                 }
                 FieldButton("视距", if (wideView) "切换到近景日期刻度" else "切换到远景日期刻度") { wideView = !wideView }
@@ -259,22 +261,22 @@ fun DriftTaskField(
                 FieldButton("‹", "查看较早日期，跳过没有任务的日期") { goToPage(false) }
                 Text(
                     "左右滑动日期 · 长按任务移动",
-                    color = DriftColors.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f),
+                    color = palette.muted, fontSize = 12.sp, modifier = Modifier.weight(1f),
                 )
                 FieldButton("›", "查看较晚日期，跳过没有任务的日期") { goToPage(true) }
             }
             DateRuler(viewStart, dayWidth, today, pan)
             Column(
-                Modifier.fillMaxWidth().background(DriftColors.Surface.copy(alpha = 0.56f))
+                Modifier.fillMaxWidth().background(palette.surface.copy(alpha = 0.72f))
                     .onGloballyPositioned { shelfBounds = it.boundsInRoot().relativeTo(rootOrigin) }
-                    .border(1.dp, if (overShelf) DriftColors.Lime else Color.Transparent),
+                    .border(1.dp, if (overShelf) palette.focus else Color.Transparent),
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("待安排", color = DriftColors.Text, fontSize = 14.sp)
-                    Text("  ${unscheduled.size}", color = DriftColors.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text("待安排", color = palette.text, fontSize = 14.sp)
+                    Text("  ${unscheduled.size}", color = palette.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     FieldButton("＋", "新建无日期任务") { onCreateAt(null, null) }
                 }
                 if (unscheduled.isEmpty()) {
@@ -283,7 +285,7 @@ fun DriftTaskField(
                             .fieldClick("新建无日期任务") { onCreateAt(null, null) },
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        Text("还没有待安排事项 · 点击留下一颗灵感", color = DriftColors.Muted, fontSize = 12.sp)
+                        Text("还没有待安排事项 · 点击留下一颗灵感", color = palette.muted, fontSize = 12.sp)
                     }
                 } else {
                     LazyRow(
@@ -324,7 +326,7 @@ fun DriftTaskField(
                                 Box(Modifier.size(5.dp, 20.dp).background(lane.color, RoundedCornerShape(3.dp)))
                                 Spacer(Modifier.width(10.dp))
                                 Text(lane.name, color = lane.color, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                                Text("  ${lane.count}", color = DriftColors.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                Text("  ${lane.count}", color = palette.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                                 FieldButton("＋", "在${lane.name}分类新建任务") {
                                     onCreateAt(LocalDate.ofEpochDay(ceil(viewStart).toLong()).atTime(9, 0).atZone(zone).toInstant().toEpochMilli(), lane.categoryId)
                                 }
@@ -363,14 +365,14 @@ fun DriftTaskField(
             Box(
                 Modifier.align(Alignment.TopCenter).padding(horizontal = 16.dp, vertical = 4.dp)
                     .fillMaxWidth().height(60.dp)
-                    .background(if (overCompletion) DriftColors.Lime else DriftColors.Surface, RoundedCornerShape(14.dp))
-                    .border(1.dp, DriftColors.Lime, RoundedCornerShape(14.dp))
+                    .background(if (overCompletion) palette.focus else palette.surface, RoundedCornerShape(14.dp))
+                    .border(1.dp, palette.focus, RoundedCornerShape(14.dp))
                     .onGloballyPositioned { completionBounds = it.boundsInRoot().relativeTo(rootOrigin) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     if (!completeEnabled) "已完成的任务仍可移动" else if (overCompletion) "松手，完成这件事 ✓" else "明确完成区 · 拖到这里再松手",
-                    color = if (overCompletion) DriftColors.Background else DriftColors.Lime,
+                    color = if (overCompletion) palette.onFocus else palette.focus,
                     fontSize = 14.sp, fontWeight = FontWeight.Medium,
                 )
             }
@@ -382,10 +384,10 @@ fun DriftTaskField(
                         (activeDrag.pointer.x + 12.dp.toPx()).coerceIn(0f, max(0f, fieldSize.width - ghostWidth)).roundToInt(),
                         (activeDrag.pointer.y - ghostHeight).coerceIn(0f, max(0f, fieldSize.height - ghostHeight)).roundToInt(),
                     )
-                }.width(216.dp).background(DriftColors.Surface, RoundedCornerShape(12.dp))
-                    .border(1.dp, DriftColors.Lime, RoundedCornerShape(12.dp)).padding(12.dp),
+                }.width(216.dp).background(palette.surface, RoundedCornerShape(12.dp))
+                    .border(1.dp, palette.focus, RoundedCornerShape(12.dp)).padding(12.dp),
             ) {
-                Text(activeDrag.task.title.ifBlank { "未命名任务" }, color = DriftColors.Text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(activeDrag.task.title.ifBlank { "未命名任务" }, color = palette.text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             val preview = when {
                 overCompletion -> "松手完成 · 其他位置不会触发完成"
@@ -401,27 +403,15 @@ fun DriftTaskField(
 }
 
 @Composable
-private fun StarDust(modifier: Modifier) {
+private fun StarDust(palette: DriftPalette, modifier: Modifier) {
     Canvas(modifier) {
-        drawRect(Brush.verticalGradient(listOf(DriftColors.Background, Color(0xFF0C1730), DriftColors.Background)))
-        val gap = 26.dp.toPx()
-        for (row in 0..ceil(size.height / gap).toInt()) {
-            for (column in 0..ceil(size.width / gap).toInt()) {
-                val code = (row * 37 + column * 19) % 11
-                if (code < 7) {
-                    drawCircle(
-                        DriftColors.Muted.copy(alpha = if (code == 0) 0.28f else 0.12f),
-                        radius = if (code == 0) 0.9.dp.toPx() else 0.55.dp.toPx(),
-                        center = Offset(column * gap + (row % 3) * 4.dp.toPx(), row * gap + (column % 3) * 3.dp.toPx()),
-                    )
-                }
-            }
-        }
+        drawRect(Brush.verticalGradient(listOf(palette.background, palette.backgroundMid, palette.canvasDeep)))
     }
 }
 
 @Composable
 private fun DateRuler(viewStart: Double, dayWidth: Dp, today: LocalDate, onPan: (Double) -> Unit) {
+    val palette = LocalDriftPalette.current
     val density = LocalDensity.current
     val widthPx = with(density) { dayWidth.toPx() }
     var measuredWidth by remember { mutableIntStateOf(0) }
@@ -434,24 +424,24 @@ private fun DateRuler(viewStart: Double, dayWidth: Dp, today: LocalDate, onPan: 
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val gutter = 24.dp.toPx()
-            drawLine(DriftColors.Line, Offset(0f, size.height - 1.dp.toPx()), Offset(size.width, size.height - 1.dp.toPx()), 1.dp.toPx())
+            drawLine(palette.line, Offset(0f, size.height - 1.dp.toPx()), Offset(size.width, size.height - 1.dp.toPx()), 1.dp.toPx())
             repeat(count) { step ->
                 val x = gutter + ((first + step - viewStart) * widthPx).toFloat()
-                drawLine(DriftColors.Muted, Offset(x, size.height - 9.dp.toPx()), Offset(x, size.height), 1.dp.toPx())
+                drawLine(palette.muted, Offset(x, size.height - 9.dp.toPx()), Offset(x, size.height), 1.dp.toPx())
                 for (tick in 1..3) {
                     val tx = x + tick * widthPx / 4f
-                    drawLine(DriftColors.Line, Offset(tx, size.height - 5.dp.toPx()), Offset(tx, size.height), 1.dp.toPx())
+                    drawLine(palette.orbitLine, Offset(tx, size.height - 5.dp.toPx()), Offset(tx, size.height), 1.dp.toPx())
                 }
             }
             val nowX = gutter + ((today.toEpochDay() + 0.5 - viewStart) * widthPx).toFloat()
-            drawLine(DriftColors.Lime.copy(alpha = 0.16f), Offset(nowX, 0f), Offset(nowX, size.height), 8.dp.toPx())
-            drawLine(DriftColors.Lime, Offset(nowX, 0f), Offset(nowX, size.height), 1.dp.toPx())
+            drawLine(palette.focus.copy(alpha = 0.16f), Offset(nowX, 0f), Offset(nowX, size.height), 8.dp.toPx())
+            drawLine(palette.focus, Offset(nowX, 0f), Offset(nowX, size.height), 1.dp.toPx())
         }
         repeat(count) { step ->
             val date = LocalDate.ofEpochDay(first + step)
             Text(
                 text = (if (date == today) "今日 · " else "") + date.format(DayLabel),
-                color = if (date == today) DriftColors.Lime else DriftColors.Text,
+                color = if (date == today) palette.focus else palette.text,
                 fontSize = 13.sp, maxLines = 1,
                 modifier = Modifier.offset { IntOffset((24.dp.toPx() + ((first + step - viewStart) * widthPx).toFloat()).roundToInt(), 8.dp.roundToPx()) }
                     .width(dayWidth - 8.dp),
@@ -498,6 +488,7 @@ private fun TrackRow(
     onDragCancel: () -> Unit,
     zone: ZoneId,
 ) {
+    val palette = LocalDriftPalette.current
     val density = LocalDensity.current
     val dayPx = with(density) { dayWidth.toPx() }
     val nodePx = with(density) { TaskWidth.toPx() }
@@ -524,11 +515,11 @@ private fun TrackRow(
             val first = floor(viewStart).toLong()
             repeat(ceil(size.width / dayPx).toInt() + 2) { step ->
                 val x = gutter + ((first + step - viewStart) * dayPx).toFloat()
-                drawLine(DriftColors.Line.copy(alpha = 0.35f), Offset(x, 0f), Offset(x, size.height), 0.7.dp.toPx())
+                drawLine(palette.orbitLine, Offset(x, 0f), Offset(x, size.height), 0.7.dp.toPx())
             }
             val todayX = gutter + ((today.toEpochDay() + 0.5 - viewStart) * dayPx).toFloat()
-            drawLine(DriftColors.Lime.copy(alpha = 0.1f), Offset(todayX, 0f), Offset(todayX, size.height), 7.dp.toPx())
-            drawLine(DriftColors.Lime.copy(alpha = 0.7f), Offset(todayX, 0f), Offset(todayX, size.height), 1.dp.toPx())
+            drawLine(palette.focus.copy(alpha = 0.12f), Offset(todayX, 0f), Offset(todayX, size.height), 7.dp.toPx())
+            drawLine(palette.focus.copy(alpha = 0.7f), Offset(todayX, 0f), Offset(todayX, size.height), 1.dp.toPx())
             drawLine(lane.color.copy(alpha = 0.14f), Offset(0f, mid), Offset(size.width, mid), 1.dp.toPx())
             // Only the current viewport is drawn; no unbounded Canvas/layout dimensions.
             val path = Path().apply {
@@ -572,7 +563,7 @@ private fun TrackRow(
         if (track.isEmpty()) {
             Text(
                 "点击空白，为${lane.name}安排一件事",
-                color = DriftColors.Muted, fontSize = 12.sp,
+                color = palette.muted, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.CenterStart).padding(start = 24.dp, bottom = 16.dp),
             )
         }
@@ -596,6 +587,7 @@ private fun TaskNode(
     accessibilityMetadata: String = metadata,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalDriftPalette.current
     var origin by remember { mutableStateOf(Offset.Zero) }
     val currentTask by rememberUpdatedState(task)
     val start by rememberUpdatedState(onDragStart)
@@ -627,12 +619,12 @@ private fun TaskNode(
     ) {
         Canvas(Modifier.fillMaxSize()) {
             drawRect(
-                Brush.horizontalGradient(listOf(DriftColors.Background.copy(alpha = 0.93f), DriftColors.Background.copy(alpha = 0.7f), Color.Transparent)),
+                Brush.horizontalGradient(listOf(palette.background.copy(alpha = 0.93f), palette.background.copy(alpha = 0.7f), Color.Transparent)),
                 topLeft = Offset(18.dp.toPx(), 7.dp.toPx()),
                 size = Size(size.width - 18.dp.toPx(), size.height - 9.dp.toPx()),
             )
             val center = Offset(8.dp.toPx(), 31.dp.toPx())
-            val dotColor = if (overdue && !task.isCompleted) DriftColors.Alert else color
+            val dotColor = if (overdue && !task.isCompleted) palette.alert else color
             drawCircle(dotColor.copy(alpha = 0.09f), 13.dp.toPx(), center)
             drawCircle(dotColor.copy(alpha = 0.18f), 8.dp.toPx(), center)
             if (task.isCompleted) {
@@ -641,25 +633,25 @@ private fun TaskNode(
                     moveTo(center.x - 3.dp.toPx(), center.y)
                     lineTo(center.x - 0.5.dp.toPx(), center.y + 2.dp.toPx())
                     lineTo(center.x + 4.dp.toPx(), center.y - 3.dp.toPx())
-                }, DriftColors.Text, style = Stroke(1.5.dp.toPx()))
+                }, palette.text, style = Stroke(1.5.dp.toPx()))
             } else {
                 drawCircle(dotColor, 4.5.dp.toPx(), center)
                 if (overdue) {
-                    drawCircle(DriftColors.Alert, 8.dp.toPx(), center, style = Stroke(1.5.dp.toPx()))
+                    drawCircle(palette.alert, 8.dp.toPx(), center, style = Stroke(1.5.dp.toPx()))
                 } else if (task.priority == Priority.HIGH) {
-                    drawCircle(DriftColors.Focus.copy(alpha = 0.85f), 8.dp.toPx(), center, style = Stroke(1.dp.toPx()))
+                    drawCircle(palette.focus.copy(alpha = 0.85f), 8.dp.toPx(), center, style = Stroke(1.dp.toPx()))
                 }
             }
         }
         Column(Modifier.padding(start = 25.dp, top = 10.dp, end = 6.dp)) {
             Text(
-                title, color = if (task.isCompleted) DriftColors.CompletedText else DriftColors.Text,
+                title, color = if (task.isCompleted) palette.completedText else palette.text,
                 fontSize = 16.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
             )
             Text(
                 metadata,
-                color = if (overdue && !task.isCompleted) DriftColors.Alert else DriftColors.Muted,
+                color = if (overdue && !task.isCompleted) palette.alert else palette.muted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
                 maxLines = 1,
@@ -700,35 +692,43 @@ private fun Modifier.fieldClick(label: String, onClick: () -> Unit): Modifier = 
 
 @Composable
 private fun FieldButton(text: String, description: String, highlighted: Boolean = false, onClick: () -> Unit) {
+    val palette = LocalDriftPalette.current
     Box(
         Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
             .semantics { contentDescription = description }
             .fieldClick(description, onClick)
             .padding(3.dp)
-            .background(if (highlighted) DriftColors.Lime.copy(alpha = 0.12f) else Color.Transparent, RoundedCornerShape(12.dp))
+            .background(if (highlighted) palette.chipActiveFill else Color.Transparent, RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (highlighted) DriftColors.Lime else DriftColors.Text, fontSize = if (text == "‹" || text == "›") 27.sp else 13.sp)
+        Text(text, color = if (highlighted) palette.focus else palette.text, fontSize = if (text == "‹" || text == "›") 27.sp else 13.sp)
     }
 }
 
 @Composable
 private fun BoxScope.FieldNotice(text: String) {
+    val palette = LocalDriftPalette.current
     Box(
         Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth()
-            .background(DriftColors.Surface, RoundedCornerShape(10.dp))
-            .border(1.dp, DriftColors.Line, RoundedCornerShape(10.dp))
+            .background(palette.surface, RoundedCornerShape(10.dp))
+            .border(1.dp, palette.orbBorder, RoundedCornerShape(10.dp))
             .padding(12.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
-        Text(text, color = DriftColors.Info, fontSize = 12.sp, lineHeight = 18.sp)
+        Text(text, color = palette.info, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }
 
 private fun Rect.relativeTo(origin: Offset): Rect = Rect(left - origin.x, top - origin.y, right - origin.x, bottom - origin.y)
 
-private fun makeLanes(tasks: List<TaskItem>, categories: List<Category>, zone: ZoneId, separationDays: Float): List<FieldLane> {
+private fun makeLanes(
+    tasks: List<TaskItem>,
+    categories: List<Category>,
+    zone: ZoneId,
+    separationDays: Float,
+    palette: DriftPalette,
+): List<FieldLane> {
     val ordered = categories.distinctBy { it.id }.sortedWith(compareBy<Category> { it.sortOrder }.thenBy { it.name })
     val validIds = ordered.map { it.id }.toSet()
     val grouped = tasks.filter { TimeRules.localDateOf(it, zone) != null }.groupBy { it.categoryId?.takeIf(validIds::contains) }
@@ -748,9 +748,9 @@ private fun makeLanes(tasks: List<TaskItem>, categories: List<Category>, zone: Z
             ends.add(TrackEnd(index, item.day + separationDays))
         }
         val color = if (category == null) {
-            DriftColors.Muted
+            palette.muted
         } else {
-            DriftColors.guardCategoryColor(category.color)
+            palette.guardCategoryColor(category.color)
         }
         FieldLane(
             key = category?.let { "lane:${it.id}" } ?: UncategorizedKey,

@@ -16,7 +16,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.drift.todo.ui.theme.LocalDriftPalette
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +51,7 @@ internal fun DriftTrashPage(
     onRestore: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val palette = LocalDriftPalette.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -56,7 +59,7 @@ internal fun DriftTrashPage(
         Column(
             Modifier
                 .fillMaxSize()
-                .background(Color(0xFF050914))
+                .background(Brush.verticalGradient(listOf(palette.background, palette.backgroundMid, palette.canvasDeep)))
                 .safeDrawingPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -109,11 +112,12 @@ private fun TrashTaskRow(
     onRestore: (String) -> Unit,
 ) {
     val title = entry.task.title.ifBlank { "未命名事项" }
+    val palette = LocalDriftPalette.current
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF0C1429))
+            .background(palette.surface)
             .border(1.dp, Stroke, RoundedCornerShape(16.dp))
             .padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
