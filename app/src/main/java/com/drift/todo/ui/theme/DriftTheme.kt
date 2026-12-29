@@ -14,6 +14,8 @@ import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontLoadingStrategy
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -21,7 +23,8 @@ import com.drift.todo.R
 
 /**
  * Bundled Noto Sans SC (思源黑体, SIL OFL 1.1) variable font covering Light through Bold
- * on API 26+, paired with OpenType tabular numerals (`tnum`) for crisp date/count alignment.
+ * on API 26+, loaded asynchronously so startup frames are never blocked by font parsing,
+ * paired with OpenType tabular numerals (`tnum`) for crisp date/count alignment.
  */
 @OptIn(ExperimentalTextApi::class)
 object DriftFonts {
@@ -31,26 +34,36 @@ object DriftFonts {
         Font(
             resId = R.font.noto_sans_sc_vf,
             weight = FontWeight.Light,
+            style = FontStyle.Normal,
+            loadingStrategy = FontLoadingStrategy.Async,
             variationSettings = FontVariation.Settings(FontVariation.weight(300)),
         ),
         Font(
             resId = R.font.noto_sans_sc_vf,
             weight = FontWeight.Normal,
+            style = FontStyle.Normal,
+            loadingStrategy = FontLoadingStrategy.Async,
             variationSettings = FontVariation.Settings(FontVariation.weight(400)),
         ),
         Font(
             resId = R.font.noto_sans_sc_vf,
             weight = FontWeight.Medium,
+            style = FontStyle.Normal,
+            loadingStrategy = FontLoadingStrategy.Async,
             variationSettings = FontVariation.Settings(FontVariation.weight(500)),
         ),
         Font(
             resId = R.font.noto_sans_sc_vf,
             weight = FontWeight.SemiBold,
+            style = FontStyle.Normal,
+            loadingStrategy = FontLoadingStrategy.Async,
             variationSettings = FontVariation.Settings(FontVariation.weight(600)),
         ),
         Font(
             resId = R.font.noto_sans_sc_vf,
             weight = FontWeight.Bold,
+            style = FontStyle.Normal,
+            loadingStrategy = FontLoadingStrategy.Async,
             variationSettings = FontVariation.Settings(FontVariation.weight(700)),
         ),
     )
@@ -69,10 +82,15 @@ data class DriftPalette(
     val surfaceElevated: Color,
     val bubbleSurface: Color,
     val bubbleSurfaceArgb: Long,
+    val guardSurfaceArgb: Long,
     val canvasDeepArgb: Long,
     val text: Color,
     val muted: Color,
     val completedText: Color,
+    val fogText: Color,
+    val fogCheckRing: Color,
+    val disabledContainer: Color,
+    val disabledText: Color,
     val line: Color,
     val focus: Color,
     val onFocus: Color,
@@ -88,7 +106,6 @@ data class DriftPalette(
     val orbGlassTop: Color,
     val orbGlassBottom: Color,
     val orbBorder: Color,
-    val orbEmptyFill: Color,
     val orbEmptyBorder: Color,
     val pillFill: Color,
     val pillBorder: Color,
@@ -104,8 +121,11 @@ data class DriftPalette(
     val switchOffTrack: Color,
     val switchOffThumb: Color,
 ) {
-    fun guardCategoryColor(argb: Long, surfaceArgb: Long = bubbleSurfaceArgb): Color =
-        Color(DriftColorRules.guardCategoryColor(argb, surfaceArgb))
+    fun guardCategoryColor(argb: Long, surfaceArgb: Long = guardSurfaceArgb): Color =
+        Color(DriftColorRules.guardCategoryColor(argb, surfaceArgb, DriftColorValues.MIN_NON_TEXT_CONTRAST))
+
+    fun guardCategoryTextColor(argb: Long, surfaceArgb: Long = guardSurfaceArgb): Color =
+        Color(DriftColorRules.guardCategoryColor(argb, surfaceArgb, DriftColorValues.MIN_TEXT_CONTRAST))
 }
 
 val DarkMistPalette = DriftPalette(
@@ -117,10 +137,15 @@ val DarkMistPalette = DriftPalette(
     surfaceElevated = Color(DriftColorValues.SURFACE_ELEVATED),
     bubbleSurface = Color(DriftColorValues.BUBBLE_SURFACE),
     bubbleSurfaceArgb = DriftColorValues.BUBBLE_SURFACE,
+    guardSurfaceArgb = DriftColorValues.BUBBLE_SURFACE,
     canvasDeepArgb = DriftColorValues.CANVAS_DEEP,
     text = Color(DriftColorValues.TEXT),
     muted = Color(DriftColorValues.MUTED),
     completedText = Color(DriftColorValues.COMPLETED_TEXT),
+    fogText = Color(DriftColorValues.FOG_TEXT),
+    fogCheckRing = Color(DriftColorValues.FOG_CHECK_RING),
+    disabledContainer = Color(DriftColorValues.DISABLED_CONTAINER),
+    disabledText = Color(DriftColorValues.DISABLED_TEXT),
     line = Color(DriftColorValues.LINE),
     focus = Color(DriftColorValues.FOCUS),
     onFocus = Color(DriftColorValues.ON_FOCUS),
@@ -136,7 +161,6 @@ val DarkMistPalette = DriftPalette(
     orbGlassTop = Color(0xFFD7E8FF).copy(alpha = 0.13f),
     orbGlassBottom = Color(0xFF96B4DC).copy(alpha = 0.045f),
     orbBorder = Color(0xFFCDE2FF).copy(alpha = 0.22f),
-    orbEmptyFill = Color(0xFFB4CEF0).copy(alpha = 0.035f),
     orbEmptyBorder = Color(0xFFBAD6FF).copy(alpha = 0.12f),
     pillFill = Color(0xFFCDE0FA).copy(alpha = 0.09f),
     pillBorder = Color(0xFFCDE0FA).copy(alpha = 0.20f),
@@ -144,7 +168,7 @@ val DarkMistPalette = DriftPalette(
     pillHighFillBottom = Color(0xFF82C0D0).copy(alpha = 0.10f),
     pillHighBorder = Color(0xFFB0E8E2).copy(alpha = 0.56f),
     pillOverdueFill = Color(0xFFF08A7B).copy(alpha = 0.13f),
-    pillFogFill = Color(0xFFA0B8D8).copy(alpha = 0.045f),
+    pillFogFill = Color(0xFFA0B8D8).copy(alpha = 0.055f),
     pillFogBorder = Color(0xFFAAC2E0).copy(alpha = 0.24f),
     pillCheckRing = Color(0xFFBED6F4).copy(alpha = 0.58f),
     chipActiveFill = Color(0xFFBAD6FF).copy(alpha = 0.15f),
@@ -162,10 +186,15 @@ val LightMistPalette = DriftPalette(
     surfaceElevated = Color(DriftLightColorValues.SURFACE_ELEVATED),
     bubbleSurface = Color(DriftLightColorValues.BUBBLE_SURFACE),
     bubbleSurfaceArgb = DriftLightColorValues.BUBBLE_SURFACE,
+    guardSurfaceArgb = DriftLightColorValues.BACKGROUND_MID,
     canvasDeepArgb = DriftLightColorValues.CANVAS_DEEP,
     text = Color(DriftLightColorValues.TEXT),
     muted = Color(DriftLightColorValues.MUTED),
     completedText = Color(DriftLightColorValues.COMPLETED_TEXT),
+    fogText = Color(DriftLightColorValues.FOG_TEXT),
+    fogCheckRing = Color(DriftLightColorValues.FOG_CHECK_RING),
+    disabledContainer = Color(DriftLightColorValues.DISABLED_CONTAINER),
+    disabledText = Color(DriftLightColorValues.DISABLED_TEXT),
     line = Color(DriftLightColorValues.LINE),
     focus = Color(DriftLightColorValues.FOCUS),
     onFocus = Color(DriftLightColorValues.ON_FOCUS),
@@ -181,7 +210,6 @@ val LightMistPalette = DriftPalette(
     orbGlassTop = Color(0xFFFFFFFF).copy(alpha = 0.92f),
     orbGlassBottom = Color(0xFFE7EFF9).copy(alpha = 0.78f),
     orbBorder = Color(0xFF426791).copy(alpha = 0.18f),
-    orbEmptyFill = Color(0xFFFFFFFF).copy(alpha = 0.50f),
     orbEmptyBorder = Color(0xFF426791).copy(alpha = 0.16f),
     pillFill = Color(0xFFFFFFFF).copy(alpha = 0.92f),
     pillBorder = Color(0xFF3E6088).copy(alpha = 0.18f),
@@ -189,8 +217,8 @@ val LightMistPalette = DriftPalette(
     pillHighFillBottom = Color(0xFFD5ECEC),
     pillHighBorder = Color(0xFF1B696E).copy(alpha = 0.65f),
     pillOverdueFill = Color(0xFFFFF3F1),
-    pillFogFill = Color(0xFFF3F6FA).copy(alpha = 0.72f),
-    pillFogBorder = Color(0xFF556A84).copy(alpha = 0.32f),
+    pillFogFill = Color(0xFFF3F6FA).copy(alpha = 0.88f),
+    pillFogBorder = Color(0xFF556A84).copy(alpha = 0.34f),
     pillCheckRing = Color(0xFF5B7392),
     chipActiveFill = Color(0xFF1B696E).copy(alpha = 0.12f),
     chipActiveBorder = Color(0xFF1B696E).copy(alpha = 0.32f),

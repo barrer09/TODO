@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,9 +31,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -40,12 +44,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowInsetsControllerCompat
 import com.drift.todo.ui.theme.DriftFonts
 import com.drift.todo.ui.theme.LocalDriftPalette
 
@@ -65,6 +72,19 @@ internal val CompletedInk: Color @Composable get() = LocalDriftPalette.current.c
 // Refined low-saturation mist tones for new categories; legacy colors pass through guardCategoryColor.
 internal val CategoryPalette = listOf(0xFF8AB0EEL, 0xFFD6A69EL, 0xFF90D2C4L, 0xFFA8DFDCL, 0xFFB4B8E8L, 0xFF8CC4E8L)
 
+/** Synchronizes status and navigation bar icon contrast on separate Compose Dialog windows. */
+@Composable
+internal fun SyncDialogSystemBars() {
+    val palette = LocalDriftPalette.current
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        val controller = WindowInsetsControllerCompat(window, view)
+        controller.isAppearanceLightStatusBars = !palette.isDark
+        controller.isAppearanceLightNavigationBars = !palette.isDark
+    }
+}
+
 @Composable
 internal fun DriftText(
     text: String,
@@ -74,6 +94,7 @@ internal fun DriftText(
     weight: FontWeight = FontWeight.Normal,
     mono: Boolean = false,
     letterSpacing: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign = TextAlign.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
     softWrap: Boolean = true,
@@ -90,6 +111,7 @@ internal fun DriftText(
         fontFamily = if (mono) FontFamily.Monospace else DriftFonts.Sans,
         fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
         letterSpacing = letterSpacing,
+        textAlign = textAlign,
     ),
 )
 
@@ -119,6 +141,7 @@ internal fun OrbitAction(
     val shape = RoundedCornerShape(999.dp)
     val isSelected = selected == true
     val bgModifier = when {
+        !enabled -> Modifier.background(palette.disabledContainer, shape)
         isSelected -> Modifier.background(
             Brush.linearGradient(listOf(palette.focusButtonTop, palette.focusButtonBottom)),
             shape,
@@ -135,7 +158,7 @@ internal fun OrbitAction(
             .then(bgModifier)
             .border(
                 1.dp,
-                if (isSelected) Color.Transparent else palette.orbBorder,
+                if (enabled && isSelected) Color.Transparent else palette.orbBorder,
                 shape,
             )
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
@@ -147,7 +170,7 @@ internal fun OrbitAction(
         DriftText(
             label,
             color = when {
-                !enabled -> palette.muted.copy(alpha = 0.55f)
+                !enabled -> palette.disabledText
                 isSelected -> palette.onFocus
                 else -> palette.text
             },
@@ -197,7 +220,14 @@ internal fun SignalInput(
             .padding(14.dp),
         decorationBox = { inner ->
             Box {
-                if (value.isEmpty()) DriftText(hint, color = palette.muted, size = if (big) 22 else 15)
+                if (value.isEmpty()) {
+                    DriftText(
+                        hint,
+                        modifier = Modifier.clearAndSetSemantics { },
+                        color = palette.muted,
+                        size = if (big) 22 else 15,
+                    )
+                }
                 inner()
             }
         },
@@ -217,6 +247,7 @@ internal fun Chamber(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        SyncDialogSystemBars()
         Box(
             Modifier
                 .fillMaxSize()
@@ -246,11 +277,17 @@ internal fun Chamber(
                 ) {
                     DriftText(
                         title,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                            .semantics { heading() },
                         size = 12,
                         mono = true,
                         color = palette.focus,
                         weight = FontWeight.SemiBold,
                         letterSpacing = 0.8.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     OrbitAction("×", onDismiss, description = "关闭$title")
                 }
@@ -268,11 +305,14 @@ internal fun ConfirmChamber(
     busy: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
+    message: String? = null,
+    isError: Boolean = false,
 ) {
-    Chamber(title, onDismiss) {
+    Chamber(title, onDismiss = { if (!busy) onDismiss() }) {
+        OperationNotice(message, isError)
         DriftText(body, size = 16)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OrbitAction("取消", onDismiss, Modifier.weight(1f))
+            OrbitAction("取消", onDismiss, Modifier.weight(1f), enabled = !busy)
             OrbitAction(confirm, onConfirm, Modifier.weight(1f), selected = true, enabled = !busy)
         }
     }

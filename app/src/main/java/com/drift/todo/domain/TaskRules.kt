@@ -1,5 +1,7 @@
 package com.drift.todo.domain
 
+import java.time.ZoneId
+
 object TaskRules {
     fun validateTitle(title: String): String {
         val validated = title.trim()
@@ -15,6 +17,12 @@ object TaskRules {
         return validated
     }
 
+    private data class SortEntry(
+        val task: TaskItem,
+        val isFoggy: Boolean,
+        val sortKey: Long?,
+    )
+
     /**
      * Filters and sorts without changing [tasks]. Title and notes are
      * matched case-insensitively; sorting is stable for equal values.
@@ -26,21 +34,33 @@ object TaskRules {
         tasks: List<TaskItem>,
         query: TaskQuery,
         now: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
     ): List<TaskItem> {
         val searchText = query.text.trim()
-        val filtered = tasks.filter { task ->
-            matchesStatus(task, query.status) &&
+        val entries = tasks.mapNotNull { task ->
+            if (matchesStatus(task, query.status) &&
                 matchesCategory(task, query) &&
                 matchesText(task, searchText)
+            ) {
+                SortEntry(
+                    task = task,
+                    isFoggy = FogRules.isFoggy(task, now),
+                    sortKey = TimeRules.sortKey(task, zone),
+                )
+            } else {
+                null
+            }
         }
 
-        return filtered.sortedWith(
-            compareBy<TaskItem> { it.isCompleted }
-                .thenBy { FogRules.isFoggy(it, now) }
-                .thenByDescending { it.priority.weight }
-                .thenBy(nullsLast(naturalOrder())) { TimeRules.sortKey(it) }
-                .thenByDescending { it.createdAt },
-        )
+        return entries
+            .sortedWith(
+                compareBy<SortEntry> { it.task.isCompleted }
+                    .thenBy { it.isFoggy }
+                    .thenByDescending { it.task.priority.weight }
+                    .thenBy(nullsLast(naturalOrder())) { it.sortKey }
+                    .thenByDescending { it.task.createdAt },
+            )
+            .map(SortEntry::task)
     }
 
     private fun matchesStatus(task: TaskItem, status: TaskStatus): Boolean = when (status) {

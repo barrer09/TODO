@@ -19,109 +19,51 @@ const val TRASH_RETENTION_DAYS = 30
 
 const val TRASH_RETENTION_MILLIS = TRASH_RETENTION_DAYS * 24L * 60L * 60L * 1000L
 
-class DriftRepository(private val db: DriftDatabase) {
-    val tasks: Flow<List<TaskItem>> = db.taskDao().observeAll().map { entities ->
+interface DriftStore {
+    val tasks: Flow<List<TaskItem>>
+    val categories: Flow<List<Category>>
+    val trash: Flow<List<TrashedTask>>
+
+    suspend fun initialize()
+    suspend fun saveTask(task: TaskItem)
+    suspend fun deleteTask(id: String, now: Long = System.currentTimeMillis())
+    suspend fun restoreDeleted(id: String): Boolean
+    suspend fun setCompleted(id: String, completed: Boolean, now: Long)
+    suspend fun setPriority(id: String, priority: Priority, now: Long)
+    suspend fun setFog(id: String, fog: Boolean, now: Long): Boolean
+    suspend fun saveCategory(category: Category)
+    suspend fun deleteCategory(id: String)
+    suspend fun exportBackup(includeLocations: Boolean, now: Long = System.currentTimeMillis()): DriftBackup
+    suspend fun importBackup(backup: DriftBackup): ImportReport
+}
+
+class DriftRepository(private val db: DriftDatabase) : DriftStore {
+    override val tasks: Flow<List<TaskItem>> = db.taskDao().observeAll().map { entities ->
         entities.map(TaskEntity::toDomain)
     }
 
-    val categories: Flow<List<Category>> = db.categoryDao().observeAll().map { entities ->
+    override val categories: Flow<List<Category>> = db.categoryDao().observeAll().map { entities ->
         entities.map(CategoryEntity::toDomain)
     }
 
     /** Tasks waiting in the trash, the most recently deleted first. */
-    val trash: Flow<List<TrashedTask>> = db.trashDao().observeAll().map { entities ->
+    override val trash: Flow<List<TrashedTask>> = db.trashDao().observeAll().map { entities ->
         entities.map(DeletedTaskEntity::toTrashedTask)
     }
 
     /** Seeds on the first initialization only; deleting default categories is permanent. */
-    suspend fun initialize() {
+    override suspend fun initialize() {
         db.withTransaction {
             // Anything older than the retention window is let go on every app start.
             db.trashDao().purgeOlderThan(System.currentTimeMillis() - TRASH_RETENTION_MILLIS)
             if (!db.categoryDao().hasSeedMarker()) {
-                DEFAULT_CATEGORIES.forEach { category -> db.categoryDao().insert(category) }
+                DEFAULT_CATEGORIES.forEach { category -> db.categoryDao().insertIgnore(category) }
                 db.categoryDao().insertSeedMarker(SeedMarkerEntity())
             }
         }
     }
 
-    suspend fun saveTask(task: TaskItem) {
-        val validated = TimeRules.normalize(task.copy(title = TaskRules.validateTitle(task.title)))
-        val entity = validated.toEntity()
-        db.withTransaction {
-            if (db.taskDao().update(
-                    id = entity.id,
-                    title = entity.title,
-                    notes = entity.notes,
-                    categoryId = entity.categoryId,
-                    priority = entity.priority,
-                    dueAt = entity.dueAt,
-                    createdAt = entity.createdAt,
-                    updatedAt = entity.updatedAt,
-                    completedAt = entity.completedAt,
-                    dueDay = entity.dueDay,
-                    isAllDay = entity.isAllDay,
-                    timeKind = entity.timeKind,
-                    isFog = entity.isFog,
-                ) == 0
-            ) {
-                db.taskDao().insert(entity)
-            }
-        }
-    }
-
-    /**
-     * Deleting is a move, not a drop: the task is copied into `deleted_tasks` in the same
-     * transaction that removes it from the field. [now] is the moment it leaves.
-     */
-    suspend fun deleteTask(id: String, now: Long = System.currentTimeMillis()) {
-        db.withTransaction {
-            val task = db.taskDao().findById(id) ?: return@withTransaction
-            db.trashDao().insert(task.toDeletedTask(now))
-            db.taskDao().deleteById(id)
-        }
-    }
-
-    /**
-     * Reads the task back out of the trash table by id — never from a copy kept in memory.
-     * Returns false when nothing with this id is waiting there (already restored or purged).
-     *
-     * If the category has been deleted meanwhile the foreign key has already cleared the
-     * trashed copy's `categoryId`; a missing category is also checked here before restoring.
-     */
-    suspend fun restoreDeleted(id: String): Boolean = db.withTransaction {
-        val entry = db.trashDao().findById(id) ?: return@withTransaction false
-        val stored = entry.toDomain()
-        val restored = stored.copy(
-            categoryId = stored.categoryId?.takeIf { db.categoryDao().existsById(it) },
-        )
-        val entity = restored.toEntity()
-        val occupant = db.taskDao().findById(entity.id)
-        db.taskDao().insert(if (occupant == null) entity else entity.copy(id = UUID.randomUUID().toString()))
-        db.trashDao().deleteById(id)
-        true
-    }
-
-    /** Lets go of trash entries older than the retention window. Returns how many were removed. */
-    suspend fun purgeTrash(now: Long = System.currentTimeMillis()): Int =
-        db.trashDao().purgeOlderThan(now - TRASH_RETENTION_MILLIS)
-
-    suspend fun setCompleted(id: String, completed: Boolean, now: Long) {
-        db.taskDao().setCompleted(id, completed, now)
-    }
-
-    suspend fun setPriority(id: String, priority: Priority, now: Long) {
-        db.taskDao().setPriority(id, priority, now)
-    }
-
-    /**
-     * Puts a task into the fog or brings it back. Bringing back always bumps `updatedAt`,
-     * because a task that drifted in on quiet decay still has the stored flag false.
-     */
-    suspend fun setFog(id: String, fog: Boolean, now: Long): Boolean =
-        db.taskDao().setFog(id, fog, now) > 0
-
-    suspend fun restoreTask(task: TaskItem) {
+    override suspend fun saveTask(task: TaskItem) {
         val validated = TimeRules.normalize(task.copy(title = TaskRules.validateTitle(task.title)))
         db.withTransaction {
             val validCategoryId = validated.categoryId?.takeIf { db.categoryDao().existsById(it) }
@@ -147,7 +89,85 @@ class DriftRepository(private val db: DriftDatabase) {
         }
     }
 
-    suspend fun saveCategory(category: Category) {
+    /**
+     * Deleting is a move, not a drop: the task is copied into `deleted_tasks` in the same
+     * transaction that removes it from the field. [now] is the moment it leaves.
+     */
+    override suspend fun deleteTask(id: String, now: Long) {
+        db.withTransaction {
+            val task = db.taskDao().findById(id) ?: return@withTransaction
+            db.trashDao().insert(task.toDeletedTask(now))
+            db.taskDao().deleteById(id)
+        }
+    }
+
+    /**
+     * Reads the task back out of the trash table by id — never from a copy kept in memory.
+     * Returns false when nothing with this id is waiting there (already restored or purged).
+     *
+     * If the category has been deleted meanwhile the foreign key has already cleared the
+     * trashed copy's `categoryId`; a missing category is also checked here before restoring.
+     */
+    override suspend fun restoreDeleted(id: String): Boolean = db.withTransaction {
+        val entry = db.trashDao().findById(id) ?: return@withTransaction false
+        val stored = entry.toDomain()
+        val restored = stored.copy(
+            categoryId = stored.categoryId?.takeIf { db.categoryDao().existsById(it) },
+        )
+        val entity = restored.toEntity()
+        val occupant = db.taskDao().findById(entity.id)
+        db.taskDao().insert(if (occupant == null) entity else entity.copy(id = UUID.randomUUID().toString()))
+        db.trashDao().deleteById(id)
+        true
+    }
+
+    /** Lets go of trash entries older than the retention window. Returns how many were removed. */
+    suspend fun purgeTrash(now: Long = System.currentTimeMillis()): Int =
+        db.trashDao().purgeOlderThan(now - TRASH_RETENTION_MILLIS)
+
+    override suspend fun setCompleted(id: String, completed: Boolean, now: Long) {
+        db.taskDao().setCompleted(id, completed, now)
+    }
+
+    override suspend fun setPriority(id: String, priority: Priority, now: Long) {
+        db.taskDao().setPriority(id, priority, now)
+    }
+
+    /**
+     * Puts a task into the fog or brings it back. Bringing back always bumps `updatedAt`,
+     * because a task that drifted in on quiet decay still has the stored flag false.
+     */
+    override suspend fun setFog(id: String, fog: Boolean, now: Long): Boolean =
+        db.taskDao().setFog(id, fog, now) > 0
+
+    suspend fun restoreTask(task: TaskItem) {
+        val validated = TimeRules.normalize(task.copy(title = TaskRules.validateTitle(task.title)))
+        db.withTransaction {
+            val validCategoryId = validated.categoryId?.takeIf { db.categoryDao().existsById(it) }
+            val entity = validated.copy(categoryId = validCategoryId).toEntity()
+            if (db.taskDao().update(
+                    id = entity.id,
+                    title = entity.title,
+                    notes = entity.notes,
+                    categoryId = entity.categoryId,
+                    priority = entity.priority,
+                    dueAt = entity.dueAt,
+                    createdAt = entity.createdAt,
+                    updatedAt = entity.updatedAt,
+                    completedAt = entity.completedAt,
+                    dueDay = entity.dueDay,
+                    isAllDay = entity.isAllDay,
+                    timeKind = entity.timeKind,
+                    isFog = entity.isFog,
+                ) == 0
+            ) {
+                db.taskDao().insert(entity)
+            }
+            db.trashDao().deleteById(entity.id)
+        }
+    }
+
+    override suspend fun saveCategory(category: Category) {
         val name = TaskRules.validateCategoryName(category.name)
         val coords = LocationRules.validateCoordinates(category.latitude, category.longitude)
         val locationLabel = if (coords != null) LocationRules.normalizeLocationLabel(category.locationLabel) else null
@@ -179,7 +199,7 @@ class DriftRepository(private val db: DriftDatabase) {
         }
     }
 
-    suspend fun deleteCategory(id: String) {
+    override suspend fun deleteCategory(id: String) {
         db.withTransaction {
             // The tasks.categoryId foreign key has ON DELETE SET NULL.
             db.categoryDao().deleteById(id)
@@ -187,9 +207,9 @@ class DriftRepository(private val db: DriftDatabase) {
     }
 
     /** Reads the whole library in one transaction: a backup never sees a half-applied change. */
-    suspend fun exportBackup(
+    override suspend fun exportBackup(
         includeLocations: Boolean,
-        now: Long = System.currentTimeMillis(),
+        now: Long,
     ): DriftBackup = db.withTransaction {
         DriftBackup(
             exportedAt = now,
@@ -212,64 +232,125 @@ class DriftRepository(private val db: DriftDatabase) {
      *   with the larger `updatedAt` wins; the other is counted as skipped and named in the
      *   report. A timestamp tie is a skip too, which makes importing the same file twice safe.
      */
-    suspend fun importBackup(backup: DriftBackup): ImportReport = db.withTransaction {
+    override suspend fun importBackup(backup: DriftBackup): ImportReport = db.withTransaction {
         var categoriesAdded = 0
         var categoriesUpdated = 0
         var categoriesLinked = 0
 
         // incoming category id → local category id
         val categoryIdMap = HashMap<String, String>()
-        val localCategories = db.categoryDao().getAll().associateBy { it.id }
+        val localCategories = db.categoryDao().getAll().associateBy { it.id }.toMutableMap()
         val idByName = HashMap<String, String>()
         localCategories.values.forEach { idByName[it.normalizedName] = it.id }
 
-        for (incoming in backup.categories) {
+        // Pass 1 (categories): update categories matched by id first, handling renames and swaps cleanly.
+        val (sameIdCategories, newIdCategories) = backup.categories.partition { it.id in localCategories }
+        fun nameKey(category: Category): String = category.name.trim().lowercase(Locale.ROOT)
+
+        // A rename only goes ahead when the name it wants is free, or is released by another
+        // rename of the same batch. Candidates that cannot be satisfied are removed until the
+        // set is stable, so a skipped category can never leave its old name "released" by mistake.
+        val updating = LinkedHashMap<String, Category>()
+        val seenTargets = HashSet<String>()
+        for (incoming in sameIdCategories) {
+            if (seenTargets.add(nameKey(incoming))) updating[incoming.id] = incoming
+        }
+        var settled = false
+        while (!settled) {
+            settled = true
+            val iterator = updating.entries.iterator()
+            while (iterator.hasNext()) {
+                val (id, incoming) = iterator.next()
+                val owner = idByName[nameKey(incoming)]
+                if (owner != null && owner != id && owner !in updating) {
+                    iterator.remove()
+                    settled = false
+                }
+            }
+        }
+
+        // Which local category finally holds each name once the updates are applied.
+        val finalNameOwner = HashMap<String, String>()
+        localCategories.values.forEach { if (it.id !in updating) finalNameOwner[it.normalizedName] = it.id }
+        updating.forEach { (id, category) -> finalNameOwner[nameKey(category)] = id }
+
+        val categoriesToUpdate = mutableListOf<Pair<CategoryEntity, Category>>()
+        for (incoming in sameIdCategories) {
+            val local = localCategories.getValue(incoming.id)
+            if (incoming.id in updating) {
+                val merged = if (backup.includeLocations) {
+                    incoming
+                } else {
+                    incoming.copy(
+                        latitude = local.latitude,
+                        longitude = local.longitude,
+                        locationLabel = local.locationLabel,
+                    )
+                }
+                categoriesToUpdate += local to merged
+            } else {
+                // Another surviving category owns this name; link incoming tasks to it without breaking UNIQUE.
+                categoryIdMap[incoming.id] = finalNameOwner[nameKey(incoming)] ?: local.id
+                categoriesLinked++
+            }
+        }
+
+        // Release old unique names for categories whose names change in this batch so swaps cannot collide.
+        val renaming = categoriesToUpdate.filter { (local, merged) ->
+            local.normalizedName != merged.name.trim().lowercase(Locale.ROOT)
+        }
+        for ((local, _) in renaming) {
+            val tempNorm = "__drift_swap_${UUID.randomUUID()}"
+            db.categoryDao().update(
+                id = local.id,
+                name = local.name,
+                normalizedName = tempNorm,
+                color = local.color,
+                symbol = local.symbol,
+                sortOrder = local.sortOrder,
+                latitude = local.latitude,
+                longitude = local.longitude,
+                locationLabel = local.locationLabel,
+            )
+            if (idByName[local.normalizedName] == local.id) {
+                idByName.remove(local.normalizedName)
+            }
+        }
+
+        for ((local, merged) in categoriesToUpdate) {
+            val normalizedName = merged.name.trim().lowercase(Locale.ROOT)
+            val updatedEntity = merged.toEntity().copy(id = local.id, normalizedName = normalizedName)
+            db.categoryDao().update(
+                id = updatedEntity.id,
+                name = updatedEntity.name,
+                normalizedName = updatedEntity.normalizedName,
+                color = updatedEntity.color,
+                symbol = updatedEntity.symbol,
+                sortOrder = updatedEntity.sortOrder,
+                latitude = updatedEntity.latitude,
+                longitude = updatedEntity.longitude,
+                locationLabel = updatedEntity.locationLabel,
+            )
+            localCategories[updatedEntity.id] = updatedEntity
+            categoryIdMap[merged.id] = updatedEntity.id
+            idByName[normalizedName] = updatedEntity.id
+            categoriesUpdated++
+        }
+
+        // Pass 2 (categories): link new-id categories to existing names or insert as brand new.
+        for (incoming in newIdCategories) {
             val normalizedName = incoming.name.trim().lowercase(Locale.ROOT)
             val sameNameId = idByName[normalizedName]
-            val local = localCategories[incoming.id]
-            when {
-                local != null && sameNameId != null && sameNameId != incoming.id -> {
-                    // Another local category already owns this name. Point the incoming tasks
-                    // at it instead of breaking the unique name.
-                    categoryIdMap[incoming.id] = sameNameId
-                    categoriesLinked++
-                }
-                local != null -> {
-                    val merged = if (backup.includeLocations) {
-                        incoming
-                    } else {
-                        // This export left locations out on purpose; keep what is already here.
-                        incoming.copy(
-                            latitude = local.latitude,
-                            longitude = local.longitude,
-                            locationLabel = local.locationLabel,
-                        )
-                    }
-                    db.categoryDao().update(
-                        id = local.id,
-                        name = merged.name,
-                        normalizedName = normalizedName,
-                        color = merged.color,
-                        symbol = merged.symbol,
-                        sortOrder = merged.sortOrder,
-                        latitude = merged.latitude,
-                        longitude = merged.longitude,
-                        locationLabel = merged.locationLabel,
-                    )
-                    categoryIdMap[incoming.id] = local.id
-                    idByName[normalizedName] = local.id
-                    categoriesUpdated++
-                }
-                sameNameId != null -> {
-                    categoryIdMap[incoming.id] = sameNameId
-                    categoriesLinked++
-                }
-                else -> {
-                    db.categoryDao().insert(incoming.toEntity())
-                    categoryIdMap[incoming.id] = incoming.id
-                    idByName[normalizedName] = incoming.id
-                    categoriesAdded++
-                }
+            if (sameNameId != null) {
+                categoryIdMap[incoming.id] = sameNameId
+                categoriesLinked++
+            } else {
+                val entity = incoming.toEntity()
+                db.categoryDao().insert(entity)
+                localCategories[entity.id] = entity
+                categoryIdMap[incoming.id] = entity.id
+                idByName[normalizedName] = entity.id
+                categoriesAdded++
             }
         }
 
@@ -278,58 +359,65 @@ class DriftRepository(private val db: DriftDatabase) {
         var tasksSkipped = 0
         val skippedTaskTitles = mutableListOf<String>()
 
-        val tasksById = db.taskDao().getAll().associateBy { it.id }.toMutableMap()
-        val newestByTitle = HashMap<String, TaskEntity>()
-        tasksById.values.sortedByDescending { it.updatedAt }.forEach { task ->
-            newestByTitle.putIfAbsent(titleKey(task.title), task)
-        }
-        fun note(task: TaskEntity) {
-            val key = titleKey(task.title)
-            val current = newestByTitle[key]
-            if (current == null || task.updatedAt > current.updatedAt) newestByTitle[key] = task
-        }
+        val preExistingById = db.taskDao().getAll().associateBy { it.id }.toMutableMap()
+        val validCategoryIds = localCategories.keys
+        val matchedLocalTaskIds = HashSet<String>()
 
-        for (incoming in backup.tasks) {
+        fun prepareIncoming(incoming: TaskItem): TaskItem {
             val mappedCategory = incoming.categoryId?.let { id ->
-                categoryIdMap[id] ?: id.takeIf { db.categoryDao().existsById(it) }
+                categoryIdMap[id] ?: id.takeIf { it in validCategoryIds }
             }
-            val ready = TimeRules.normalize(incoming.copy(categoryId = mappedCategory))
-            val sameId = tasksById[ready.id]
-            if (sameId != null) {
-                if (ready.updatedAt > sameId.updatedAt) {
-                    writeTask(ready, sameId.id)
-                    val stored = ready.toEntity().copy(id = sameId.id)
-                    tasksById[sameId.id] = stored
-                    note(stored)
-                    tasksUpdated++
-                } else {
-                    tasksSkipped++
-                    skippedTaskTitles += ready.title
-                }
-                continue
+            return TimeRules.normalize(incoming.copy(categoryId = mappedCategory))
+        }
+
+        val (sameIdTasks, otherIdTasks) = backup.tasks.partition { it.id in preExistingById }
+
+        // Pass 1 (tasks): reconcile exact ID matches before any title-based matching.
+        for (incoming in sameIdTasks) {
+            val ready = prepareIncoming(incoming)
+            val sameId = preExistingById.getValue(ready.id)
+            matchedLocalTaskIds.add(sameId.id)
+            if (ready.updatedAt > sameId.updatedAt) {
+                writeTask(ready, sameId.id)
+                preExistingById[sameId.id] = ready.toEntity().copy(id = sameId.id)
+                tasksUpdated++
+            } else {
+                tasksSkipped++
+                skippedTaskTitles += ready.title
+            }
+        }
+
+        // Build title index ONLY from unmatched pre-existing local tasks so multiple same-titled
+        // tasks in a backup are never folded/dropped against each other on a clean import.
+        val unmatchedLocalByTitle = HashMap<String, TaskEntity>()
+        preExistingById.values
+            .filter { it.id !in matchedLocalTaskIds }
+            .sortedByDescending { it.updatedAt }
+            .forEach { task ->
+                unmatchedLocalByTitle.putIfAbsent(titleKey(task.title), task)
             }
 
-            val sameTitle = newestByTitle[titleKey(ready.title)]
-            if (sameTitle != null && sameTitle.id != ready.id) {
+        // Pass 2 (tasks): match remaining incoming tasks against unmatched pre-existing local titles or insert.
+        for (incoming in otherIdTasks) {
+            val ready = prepareIncoming(incoming)
+            val key = titleKey(ready.title)
+            val sameTitle = unmatchedLocalByTitle[key]
+            if (sameTitle != null) {
                 if (ready.updatedAt > sameTitle.updatedAt) {
                     // The local task keeps its id; the newer copy brings the content.
                     writeTask(ready, sameTitle.id)
                     val stored = ready.toEntity().copy(id = sameTitle.id)
-                    tasksById[sameTitle.id] = stored
-                    note(stored)
+                    preExistingById[sameTitle.id] = stored
+                    unmatchedLocalByTitle[key] = stored
                     tasksUpdated++
                 } else {
                     tasksSkipped++
                     skippedTaskTitles += ready.title
                 }
-                continue
+            } else {
+                db.taskDao().insert(ready.toEntity())
+                tasksAdded++
             }
-
-            db.taskDao().insert(ready.toEntity())
-            val stored = ready.toEntity()
-            tasksById[stored.id] = stored
-            note(stored)
-            tasksAdded++
         }
 
         ImportReport(

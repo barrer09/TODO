@@ -47,7 +47,7 @@ object GitHubReleaseParser {
         val title = (obj["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: tagName
         val notes = (obj["body"] as? String)?.trim().orEmpty()
         val htmlUrl = (obj["html_url"] as? String)?.trim()
-            ?.takeIf { UpdateRules.isTrustedHttpsUrl(it) }
+            ?.takeIf { UpdateRules.isTrustedRepoReleaseUrl(it) }
             ?: UpdateRules.RELEASES_PAGE_URL
         val publishedAt = (obj["published_at"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -55,7 +55,7 @@ object GitHubReleaseParser {
         val apkAsset = pickBestApkAsset(assets) ?: return null
         val apkName = (apkAsset["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val apkUrl = (apkAsset["browser_download_url"] as? String)?.trim()
-            ?.takeIf { UpdateRules.isTrustedHttpsUrl(it) }
+            ?.takeIf { UpdateRules.isTrustedRepoReleaseUrl(it) }
             ?: return null
         val apkSize = (apkAsset["size"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
 
@@ -80,59 +80,63 @@ object GitHubReleaseParser {
     }
 
     private fun pickBestApkAsset(assets: List<Map<*, *>>): Map<*, *>? {
-        val apks = assets.filter { asset ->
+        val signedReleaseApks = assets.filter { asset ->
             val name = (asset["name"] as? String)?.trim()?.lowercase().orEmpty()
             val url = (asset["browser_download_url"] as? String)?.trim().orEmpty()
             name.endsWith(".apk") &&
                 !name.contains("androidtest") &&
-                UpdateRules.isTrustedHttpsUrl(url)
+                !name.contains("unsigned") &&
+                !name.contains("debug") &&
+                UpdateRules.isTrustedRepoReleaseUrl(url)
         }
-        if (apks.isEmpty()) return null
-        // Prefer signed release APK over unsigned/debug builds.
-        return apks.firstOrNull { asset ->
-            val name = (asset["name"] as? String)?.lowercase().orEmpty()
-            !name.contains("unsigned") && !name.contains("debug")
-        } ?: apks.first()
+        return signedReleaseApks.firstOrNull()
     }
 
     private fun pickChecksumAssetUrl(assets: List<Map<*, *>>, apkName: String): String? {
-        val candidates = assets.filter { asset ->
-            val name = (asset["name"] as? String)?.trim()?.lowercase().orEmpty()
+        val trusted = assets.filter { asset ->
             val url = (asset["browser_download_url"] as? String)?.trim().orEmpty()
-            val isChecksum = name.endsWith(".sha256") ||
-                name.endsWith(".sha256.txt") ||
-                name == "sha256sums" ||
-                name == "sha256sums.txt" ||
-                name == "checksums.txt"
-            isChecksum && UpdateRules.isTrustedHttpsUrl(url)
+            UpdateRules.isTrustedRepoReleaseUrl(url)
         }
-        if (candidates.isEmpty()) return null
-        val exact = candidates.firstOrNull { asset ->
+        if (trusted.isEmpty()) return null
+        val exact = trusted.firstOrNull { asset ->
             val name = (asset["name"] as? String)?.trim().orEmpty()
             name.equals("$apkName.sha256", ignoreCase = true) ||
                 name.equals("$apkName.sha256.txt", ignoreCase = true)
         }
-        return ((exact ?: candidates.first())["browser_download_url"] as? String)?.trim()
+        if (exact != null) {
+            return (exact["browser_download_url"] as? String)?.trim()
+        }
+        // Only fall back to generic multi-file checksum manifests, never another APK's *.apk.sha256.
+        val generic = trusted.firstOrNull { asset ->
+            val name = (asset["name"] as? String)?.trim()?.lowercase().orEmpty()
+            name == "sha256sums" ||
+                name == "sha256sums.txt" ||
+                name == "checksums.txt"
+        }
+        return (generic?.get("browser_download_url") as? String)?.trim()
     }
 }
 
 private class MiniJsonReader(private val src: String) {
     private var pos = 0
+    private var nodeCount = 0
 
     fun parseRoot(): Any? {
         skipWs()
-        val value = readValue()
+        val value = readValue(depth = 0)
         skipWs()
         if (pos < src.length) throw IllegalArgumentException("尾部存在多余字符")
         return value
     }
 
-    private fun readValue(): Any? {
+    private fun readValue(depth: Int): Any? {
+        if (depth > MAX_DEPTH) throw IllegalArgumentException("JSON 嵌套层数过多")
+        if (++nodeCount > MAX_NODES) throw IllegalArgumentException("JSON 元素数量过多")
         skipWs()
         if (pos >= src.length) throw IllegalArgumentException("JSON 提前结束")
         return when (src[pos]) {
-            '{' -> readObject()
-            '[' -> readArray()
+            '{' -> readObject(depth)
+            '[' -> readArray(depth)
             '"' -> readString()
             't' -> expectLiteral("true", true)
             'f' -> expectLiteral("false", false)
@@ -142,7 +146,7 @@ private class MiniJsonReader(private val src: String) {
         }
     }
 
-    private fun readObject(): Map<String, Any?> {
+    private fun readObject(depth: Int): Map<String, Any?> {
         pos++ // '{'
         skipWs()
         val map = LinkedHashMap<String, Any?>()
@@ -161,7 +165,7 @@ private class MiniJsonReader(private val src: String) {
                 throw IllegalArgumentException("缺少冒号")
             }
             pos++
-            map[key] = readValue()
+            map[key] = readValue(depth + 1)
             skipWs()
             if (pos >= src.length) throw IllegalArgumentException("对象未闭合")
             when (src[pos]) {
@@ -175,7 +179,7 @@ private class MiniJsonReader(private val src: String) {
         }
     }
 
-    private fun readArray(): List<Any?> {
+    private fun readArray(depth: Int): List<Any?> {
         pos++ // '['
         skipWs()
         val list = ArrayList<Any?>()
@@ -184,7 +188,7 @@ private class MiniJsonReader(private val src: String) {
             return list
         }
         while (true) {
-            list.add(readValue())
+            list.add(readValue(depth + 1))
             skipWs()
             if (pos >= src.length) throw IllegalArgumentException("数组未闭合")
             when (src[pos]) {
@@ -216,9 +220,11 @@ private class MiniJsonReader(private val src: String) {
                         't' -> out.append('\t')
                         'u' -> {
                             if (pos + 4 > src.length) throw IllegalArgumentException("Unicode 转义不完整")
-                            val code = src.substring(pos, pos + 4).toIntOrNull(16)
-                                ?: throw IllegalArgumentException("非法 Unicode 转义")
-                            out.append(code.toChar())
+                            val hex = src.substring(pos, pos + 4)
+                            if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                                throw IllegalArgumentException("非法 Unicode 转义")
+                            }
+                            out.append(hex.toInt(16).toChar())
                             pos += 4
                         }
                         else -> throw IllegalArgumentException("未知转义 \\$esc")
@@ -233,24 +239,36 @@ private class MiniJsonReader(private val src: String) {
     private fun readNumber(): Number {
         val start = pos
         if (src[pos] == '-') pos++
+        val intStart = pos
         while (pos < src.length && src[pos] in '0'..'9') pos++
+        if (pos == intStart) throw IllegalArgumentException("非法数字")
         var isFloat = false
         if (pos < src.length && src[pos] == '.') {
             isFloat = true
             pos++
+            val fracStart = pos
             while (pos < src.length && src[pos] in '0'..'9') pos++
+            if (pos == fracStart) throw IllegalArgumentException("非法数字")
         }
         if (pos < src.length && (src[pos] == 'e' || src[pos] == 'E')) {
             isFloat = true
             pos++
             if (pos < src.length && (src[pos] == '+' || src[pos] == '-')) pos++
+            val expStart = pos
             while (pos < src.length && src[pos] in '0'..'9') pos++
+            if (pos == expStart) throw IllegalArgumentException("非法数字")
         }
         val token = src.substring(start, pos)
         return if (isFloat) {
-            token.toDoubleOrNull() ?: throw IllegalArgumentException("非法数字 $token")
+            val d = token.toDoubleOrNull() ?: throw IllegalArgumentException("非法数字 $token")
+            if (!d.isFinite()) throw IllegalArgumentException("数字超出范围 $token")
+            d
         } else {
-            token.toLongOrNull() ?: token.toDoubleOrNull() ?: throw IllegalArgumentException("非法数字 $token")
+            token.toLongOrNull() ?: run {
+                val d = token.toDoubleOrNull() ?: throw IllegalArgumentException("非法数字 $token")
+                if (!d.isFinite()) throw IllegalArgumentException("数字超出范围 $token")
+                d
+            }
         }
     }
 
@@ -261,6 +279,16 @@ private class MiniJsonReader(private val src: String) {
     }
 
     private fun skipWs() {
-        while (pos < src.length && src[pos] in charArrayOf(' ', '\t', '\r', '\n')) pos++
+        while (pos < src.length) {
+            when (src[pos]) {
+                ' ', '\t', '\r', '\n' -> pos++
+                else -> return
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_DEPTH = 32
+        const val MAX_NODES = 100_000
     }
 }

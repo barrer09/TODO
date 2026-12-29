@@ -180,4 +180,31 @@ class DriftSemanticsTest {
         row.performCustomAccessibilityActionWithLabel("从雾里转正")
         compose.runOnIdle { assertEquals(true, revived) }
     }
+
+    @Test
+    fun lowPriorityTaskSpeaksLowPriorityNotNormal() {
+        val low = TaskItem(
+            id = "t-low", title = "顺手整理", categoryId = work.id, priority = Priority.LOW,
+            createdAt = now, updatedAt = now,
+        )
+        compose.setContent {
+            DriftTheme(darkTheme = false) {
+                DriftStructurePage(
+                    tasks = listOf(low),
+                    categories = listOf(work),
+                    busy = false,
+                    onTaskClick = {},
+                    onToggleComplete = { _, _ -> },
+                    onSetPriority = { _, _ -> },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("顺手整理").assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.StateDescription,
+                "工作，未完成，低优先级，还未安排时间",
+            ),
+        )
+    }
 }

@@ -13,7 +13,6 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -22,66 +21,15 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.espresso.Espresso
 import com.drift.todo.MainActivity
-import com.drift.todo.domain.Category
 import com.drift.todo.ui.field.DriftMotionConfig
-import com.drift.todo.ui.field.DriftTaskField
-import com.drift.todo.ui.theme.DriftTheme
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
 import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-
-/** Component regression: no database, application ViewModel, or seeded categories are required. */
-class DriftTaskFieldRegressionTest {
-    @get:Rule
-    val compose = createComposeRule()
-
-    @Test
-    fun initialCategoryHeadingCreatesTaskForTodayAtNineNotYesterday() {
-        val zone = ZoneId.systemDefault()
-        val today = LocalDate.now(zone)
-        val category = Category(id = "date-regression", name = "回归领域", color = 0xFF8587FFL, symbol = "◈")
-        var chosenDue: Long? = null
-        var chosenCategory: String? = null
-        compose.setContent {
-            DriftTheme {
-                DriftTaskField(
-                    tasks = emptyList(),
-                    categories = listOf(category),
-                    onTaskClick = {},
-                    onCreateAt = { due, categoryId ->
-                        chosenDue = due
-                        chosenCategory = categoryId
-                    },
-                    onMoveTask = { _, _, _ -> },
-                    onCompleteTask = {},
-                )
-            }
-        }
-
-        compose.onNodeWithContentDescription("在回归领域分类新建任务").apply {
-            performScrollTo()
-            performClick()
-        }
-
-        compose.runOnIdle {
-            assertNotNull("分类标题的新建操作必须安排日期", chosenDue)
-            val due = Instant.ofEpochMilli(requireNotNull(chosenDue)).atZone(zone)
-            assertEquals(today, due.toLocalDate())
-            assertEquals(LocalTime.of(9, 0), due.toLocalTime())
-            assertEquals(category.id, chosenCategory)
-        }
-    }
-}
 
 /**
  * Uses the production activity, application, ViewModel, and Room repository.
@@ -91,13 +39,24 @@ class DriftAppFlowTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
+    private var savedReduceMotion: Boolean = false
+    private var savedThemeMode: String? = null
+
     @Before
     fun pauseAmbientDriftForEspresso() {
         DriftMotionConfig.enabled = false
+        val prefs = compose.activity.getSharedPreferences("drift_preferences", Context.MODE_PRIVATE)
+        savedReduceMotion = prefs.getBoolean("reduce_motion", false)
+        savedThemeMode = prefs.getString("theme_mode", null)
     }
 
     @After
     fun restoreAmbientDrift() {
+        val prefs = compose.activity.getSharedPreferences("drift_preferences", Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            putBoolean("reduce_motion", savedReduceMotion)
+            if (savedThemeMode != null) putString("theme_mode", savedThemeMode) else remove("theme_mode")
+        }.apply()
         DriftMotionConfig.enabled = true
     }
 

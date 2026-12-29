@@ -21,13 +21,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.drift.todo.domain.LandingPoint
+import com.drift.todo.domain.TimeRules
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -54,18 +59,29 @@ internal fun TimeOrbit(
     onDismiss: () -> Unit,
 ) {
     val zone = ZoneId.systemDefault()
-    val initial = current?.let { Instant.ofEpochMilli(it).atZone(zone) }
-    val startDay = currentDay?.let { LocalDate.ofEpochDay(it) } ?: initial?.toLocalDate() ?: LocalDate.now()
-    var selected by rememberSaveable(current, currentDay) { mutableStateOf(startDay.toString()) }
-    var monthString by rememberSaveable(current, currentDay) { mutableStateOf(YearMonth.from(LocalDate.parse(selected)).toString()) }
-    var time by rememberSaveable(current, currentDay) { mutableStateOf(initial?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "") }
-    var wholeDay by rememberSaveable(current, currentDay) { mutableStateOf(allDay) }
-    var error by rememberSaveable(current, currentDay) { mutableStateOf(false) }
+    val initial = current?.takeIf(TimeRules::isValidInstant)?.let { Instant.ofEpochMilli(it).atZone(zone) }
+    val validDay = currentDay?.takeIf(TimeRules::isValidEpochDay)?.let { LocalDate.ofEpochDay(it) }
+    // A timed landing is read in the current zone from its instant; a stale stored day only serves all-day tasks.
+    val startDay = (if (allDay) validDay ?: initial?.toLocalDate() else initial?.toLocalDate() ?: validDay)
+        ?: LocalDate.now()
+    var selected by rememberSaveable(current, currentDay, allDay) { mutableStateOf(startDay.toString()) }
+    var monthString by rememberSaveable(current, currentDay, allDay) { mutableStateOf(YearMonth.from(LocalDate.parse(selected)).toString()) }
+    var time by rememberSaveable(current, currentDay, allDay) { mutableStateOf(initial?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "") }
+    var wholeDay by rememberSaveable(current, currentDay, allDay) { mutableStateOf(allDay) }
+    var error by rememberSaveable(current, currentDay, allDay) { mutableStateOf(false) }
     val month = YearMonth.parse(monthString)
     Chamber("TIME ORBIT / 选择时间落点", onDismiss) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OrbitAction("←", { monthString = month.minusMonths(1).toString() }, description = "上个月")
-            DriftText("${month.year} / ${month.monthValue.toString().padStart(2, '0')}", size = 24, mono = true)
+            DriftText(
+                "${month.year} / ${month.monthValue.toString().padStart(2, '0')}",
+                modifier = Modifier.weight(1f),
+                size = 20,
+                mono = true,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             OrbitAction("→", { monthString = month.plusMonths(1).toString() }, description = "下个月")
         }
         Row(Modifier.fillMaxWidth()) {
@@ -106,7 +122,14 @@ internal fun TimeOrbit(
             DriftText("整天：这一天只标记日期，不会因为某个时刻而过期。", size = 12, color = Fog)
         } else {
             SignalInput(time, { time = it.take(5); error = false }, "时间 HH:mm，例如 18:30")
-            if (error) DriftText("请输入有效时间，例如 09:30 或 18:00。", color = Coral, size = 13)
+            if (error) {
+                DriftText(
+                    "请输入有效时间，例如 09:30 或 18:00。",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = Coral,
+                    size = 13,
+                )
+            }
         }
         OrbitAction("确定时间落点 ↗", {
             val day = LocalDate.parse(selected)
@@ -141,7 +164,7 @@ private fun DayCell(
 ) {
     Box(
         modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (isSelected) Lime else Color.Transparent)
             .border(1.dp, if (isSelected) Lime else Stroke, RoundedCornerShape(10.dp))

@@ -3,8 +3,11 @@ package com.drift.todo.di
 import android.content.Context
 import com.drift.todo.data.DriftDatabase
 import com.drift.todo.data.DriftRepository
+import com.drift.todo.data.DriftStore
 import com.drift.todo.location.AndroidLocationTracker
 import com.drift.todo.location.LocationTracker
+import com.drift.todo.update.AppUpdater
+import com.drift.todo.update.GitHubAppUpdater
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -25,5 +28,13 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun store(repository: DriftRepository): DriftStore = repository
+
+    @Provides
+    @Singleton
     fun locationTracker(@ApplicationContext context: Context): LocationTracker = AndroidLocationTracker(context)
+
+    @Provides
+    @Singleton
+    fun appUpdater(@ApplicationContext context: Context): AppUpdater = GitHubAppUpdater(context)
 }

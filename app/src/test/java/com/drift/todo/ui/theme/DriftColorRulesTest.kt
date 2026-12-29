@@ -115,4 +115,44 @@ class DriftColorRulesTest {
             assertTrue(DriftColorRules.contrastRatio(color, DriftColorValues.BUBBLE_SURFACE) >= 3.0)
         }
     }
+
+    @Test
+    fun fogDisabledAndLightBackgroundMidContrastFloorsMeetWcagTargets() {
+        // Light alert on darkest light background gradient stop must remain >= 4.5:1.
+        val lightAlertOnMid = DriftColorRules.contrastRatio(
+            DriftLightColorValues.ALERT,
+            DriftLightColorValues.BACKGROUND_MID,
+        )
+        assertTrue("Light Alert on BackgroundMid was $lightAlertOnMid", lightAlertOnMid >= 4.5)
+
+        // Disabled primary button tokens must stay readable in both dark and light modes.
+        val darkDisabled = DriftColorRules.contrastRatio(
+            DriftColorValues.DISABLED_TEXT,
+            DriftColorValues.DISABLED_CONTAINER,
+        )
+        val lightDisabled = DriftColorRules.contrastRatio(
+            DriftLightColorValues.DISABLED_TEXT,
+            DriftLightColorValues.DISABLED_CONTAINER,
+        )
+        assertTrue("Dark disabled button contrast was $darkDisabled", darkDisabled >= 4.5)
+        assertTrue("Light disabled button contrast was $lightDisabled", lightDisabled >= 4.5)
+
+        // Dedicated fog ink tokens clear 4.5:1 without outer alpha multiplication.
+        val darkFog = DriftColorRules.contrastRatio(DriftColorValues.FOG_TEXT, DriftColorValues.BUBBLE_SURFACE)
+        val lightFog = DriftColorRules.contrastRatio(DriftLightColorValues.FOG_TEXT, DriftLightColorValues.BACKGROUND_MID)
+        assertTrue("Dark fog text contrast was $darkFog", darkFog >= 4.5)
+        assertTrue("Light fog text contrast was $lightFog", lightFog >= 4.5)
+
+        val darkFogRing = DriftColorRules.contrastRatio(DriftColorValues.FOG_CHECK_RING, DriftColorValues.BUBBLE_SURFACE)
+        val lightFogRing = DriftColorRules.contrastRatio(DriftLightColorValues.FOG_CHECK_RING, DriftLightColorValues.BACKGROUND_MID)
+        assertTrue("Dark fog check ring contrast was $darkFogRing", darkFogRing >= 3.0)
+        assertTrue("Light fog check ring contrast was $lightFogRing", lightFogRing >= 3.0)
+
+        // Light category guardrail against BACKGROUND_MID stays >= 3.0:1 against both BACKGROUND_MID and ON_FOCUS.
+        listOf(0xFF8AB0EEL, 0xFFD6A69EL, 0xFFA8DFDCL, 0xFFFFFFFFL).forEach { raw ->
+            val guarded = DriftColorRules.guardCategoryColor(raw, DriftLightColorValues.BACKGROUND_MID)
+            assertTrue(DriftColorRules.contrastRatio(guarded, DriftLightColorValues.BACKGROUND_MID) >= 3.0)
+            assertTrue(DriftColorRules.contrastRatio(guarded, DriftLightColorValues.ON_FOCUS) >= 3.0)
+        }
+    }
 }

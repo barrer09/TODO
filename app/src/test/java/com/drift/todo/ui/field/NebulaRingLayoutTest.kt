@@ -80,4 +80,56 @@ class NebulaRingLayoutTest {
         assertEquals(0, layout.slots.size)
         assertEquals(0, layout.ringCount)
     }
+
+    @Test
+    fun reservedCenterRegionIsNeverCoveredByOuterPills() {
+        val layout = NebulaRingLayout.packNonOverlappingRings(
+            count = 12,
+            innerRadiusX = 200f,
+            innerRadiusY = 142f,
+            pillWidth = 188f,
+            pillHeight = 74f,
+            gapX = 12f,
+            gapY = 12f,
+            reservedHalfWidth = 93f,
+            reservedHalfHeight = 33f,
+        )
+        assertEquals(12, layout.slots.size)
+        layout.slots.forEach { slot ->
+            val overlapX = kotlin.math.abs(slot.offsetX) < 93f + 188f / 2f
+            val overlapY = kotlin.math.abs(slot.offsetY) < 33f + 74f / 2f
+            assertTrue("Slot ${slot.index} covers the focus bubbles", !(overlapX && overlapY))
+        }
+    }
+
+    @Test
+    fun nonOverlappingPackerEliminatesAll2dAabbCollisionsForFiftyHorizontalPills() {
+        val pillW = 188f
+        val pillH = 74f
+        val gap = 12f
+        val layout = NebulaRingLayout.packNonOverlappingRings(
+            count = 50,
+            innerRadiusX = 188f,
+            innerRadiusY = 142f,
+            pillWidth = pillW,
+            pillHeight = pillH,
+            gapX = gap,
+            gapY = gap,
+        )
+
+        assertEquals(50, layout.slots.size)
+        assertTrue("Expected multi-ring expansion, got ${layout.ringCount}", layout.ringCount >= 3)
+        for (i in layout.slots.indices) {
+            for (j in i + 1 until layout.slots.size) {
+                val a = layout.slots[i]
+                val b = layout.slots[j]
+                val overlapX = kotlin.math.abs(a.offsetX - b.offsetX) < pillW
+                val overlapY = kotlin.math.abs(a.offsetY - b.offsetY) < pillH
+                assertTrue(
+                    "2D AABB collision between slot $i (${a.offsetX},${a.offsetY}) and $j (${b.offsetX},${b.offsetY})",
+                    !(overlapX && overlapY),
+                )
+            }
+        }
+    }
 }

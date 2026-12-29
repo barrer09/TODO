@@ -148,6 +148,40 @@ class TimeRulesTest {
         assertEquals(expected, TimeRules.instantOf(day, LocalTime.of(18, 0), zone))
     }
 
+    @Test
+    fun localDateOf_forTimedTaskUsesDueAtInCurrentZoneNotStalePersistedDueDay() {
+        val shanghai = ZoneId.of("Asia/Shanghai")
+        val newYork = ZoneId.of("America/New_York")
+        val instant = LocalDate.of(2025, 5, 2).atTime(1, 0).atZone(shanghai).toInstant().toEpochMilli()
+        val staleShanghaiDay = LocalDate.of(2025, 5, 2).toEpochDay()
+        val timedTask = task(id = "tz", dueAt = instant, dueDay = staleShanghaiDay, isAllDay = false, timeKind = TimeKind.DEADLINE)
+
+        // In New York (UTC-4), 2025-05-02 01:00 UTC+8 is 2025-05-01 13:00.
+        assertEquals(LocalDate.of(2025, 5, 1), TimeRules.localDateOf(timedTask, newYork))
+        assertEquals("5月1日 13:00", TimeRules.dueLabel(timedTask, newYork))
+    }
+
+    @Test
+    fun normalize_clearsAllDayWhenNoDateExistsAndGuardsInvalidDates() {
+        val emptyAllDay = TimeRules.normalize(task(id = "empty", isAllDay = true), zone)
+        assertFalse(emptyAllDay.isAllDay)
+        assertNull(emptyAllDay.dueDay)
+        assertNull(emptyAllDay.dueAt)
+
+        val corrupted = task(id = "corrupt", dueDay = 999_999_999_999L, isAllDay = true, timeKind = TimeKind.DEADLINE)
+        assertNull(TimeRules.sortKey(corrupted, zone))
+        assertNull(TimeRules.passesAt(corrupted, zone))
+        assertEquals(TimeRules.UNSCHEDULED_LABEL, TimeRules.dueLabel(corrupted, zone))
+        assertFalse(TimeRules.isOverdue(corrupted, 1_000_000L, zone))
+    }
+
+    @Test
+    fun overdueDays_isNullForCompletedTasks() {
+        val now = LocalDate.of(2025, 3, 14).atTime(20, 0).atZone(zone).toInstant().toEpochMilli()
+        val past = LocalDate.of(2025, 3, 10).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        assertNull(TimeRules.overdueDays(task(id = "done", dueAt = past, timeKind = TimeKind.DEADLINE, completedAt = now), now, zone))
+    }
+
     private fun task(
         id: String,
         title: String = id,

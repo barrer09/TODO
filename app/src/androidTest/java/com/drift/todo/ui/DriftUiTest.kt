@@ -30,8 +30,8 @@ import com.drift.todo.ui.app.CategoryStudio
 import com.drift.todo.ui.app.TaskEditor
 import com.drift.todo.ui.app.TimeOrbit
 import com.drift.todo.ui.app.UpdateChamber
-import com.drift.todo.ui.app.UpdateUiState
 import com.drift.todo.ui.theme.DriftTheme
+import com.drift.todo.update.UpdateUiState
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
@@ -615,5 +615,52 @@ class DriftUiTest {
         compose.runOnIdle { canInstall = true }
         compose.onNodeWithContentDescription("调用系统安装器安装更新").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(fakeApk, installedFile) }
+    }
+
+    @Test
+    fun taskEditor_savingPassivelyDriftedTaskWithNewDeadlineDoesNotLockIntoManualFog() {
+        val thirtyDaysAgo = System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
+        val drifted = TaskItem(
+            id = "drifted-1",
+            title = "自然沉雾任务",
+            createdAt = thirtyDaysAgo,
+            updatedAt = thirtyDaysAgo,
+            isFog = false,
+        )
+        var saved: TaskItem? = null
+        compose.setContent {
+            DriftTheme(darkTheme = false) {
+                TaskEditor(
+                    initial = drifted,
+                    initialDue = null,
+                    initialCategory = null,
+                    categories = emptyList(),
+                    busy = false,
+                    onSave = { saved = it },
+                    onComplete = {},
+                    onDelete = {},
+                    onManageCategories = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        // Add a whole-day landing point and save without toggling the fog button.
+        compose.onNodeWithText("还未安排时间").apply {
+            performScrollTo()
+            performClick()
+        }
+        compose.onNodeWithText("整天 · 只落到某一天").apply {
+            performScrollTo()
+            performClick()
+        }
+        clickWhenEnabled("确定时间落点 ↗")
+        clickWhenEnabled("保存这条轨迹 ↗")
+
+        compose.runOnIdle {
+            assertNotNull(saved)
+            assertFalse("Passively drifted task must not be locked into manual isFog=true", saved!!.isFog)
+            assertTrue(saved!!.isAllDay)
+        }
     }
 }

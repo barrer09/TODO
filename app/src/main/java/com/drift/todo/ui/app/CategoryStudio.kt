@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -17,14 +18,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.drift.todo.domain.Category
 import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.LocationSnapshot
 import com.drift.todo.domain.TaskItem
+import com.drift.todo.presentation.LocationPickEvent
 import com.drift.todo.ui.theme.LocalDriftPalette
 import java.util.UUID
+
+private val CategoryColorNames = listOf("冰蓝", "赤霞", "海青", "青瓷", "藤紫", "云蓝")
 
 @Composable
 internal fun CategoryStudio(
@@ -36,7 +43,10 @@ internal fun CategoryStudio(
     selectionEnabled: Boolean = true,
     currentLocation: LocationSnapshot? = null,
     locating: Boolean = false,
-    onRequestLocation: ((LocationSnapshot) -> Unit) -> Unit = {},
+    pendingLocationPick: LocationPickEvent? = null,
+    resetSignal: Long = 0L,
+    onRequestLocation: (targetCategoryId: String?) -> Unit = {},
+    onConsumeLocationPick: (Long) -> Unit = {},
     onSelect: (String?, Boolean) -> Unit,
     onSave: (Category, () -> Unit) -> Unit,
     onDelete: (String, () -> Unit) -> Unit,
@@ -93,15 +103,29 @@ internal fun CategoryStudio(
         locationHint = null
     }
 
-    val applySnapshot: (LocationSnapshot) -> Unit = { snapshot ->
-        latitude = snapshot.latitude
-        longitude = snapshot.longitude
-        latInput = snapshot.latitude.toString()
-        lonInput = snapshot.longitude.toString()
-        if (locationLabel.isBlank() && !snapshot.placeName.isNullOrBlank()) {
-            locationLabel = snapshot.placeName
+    var handledResetSignal by rememberSaveable { mutableLongStateOf(resetSignal) }
+    LaunchedEffect(resetSignal) {
+        if (resetSignal != handledResetSignal) {
+            handledResetSignal = resetSignal
+            confirmDeleteId = null
+            reset()
         }
-        locationHint = null
+    }
+
+    // Apply async location results only if the user is still editing the same target category.
+    LaunchedEffect(pendingLocationPick?.requestId) {
+        val event = pendingLocationPick ?: return@LaunchedEffect
+        if (event.targetCategoryId == editingId) {
+            latitude = event.snapshot.latitude
+            longitude = event.snapshot.longitude
+            latInput = event.snapshot.latitude.toString()
+            lonInput = event.snapshot.longitude.toString()
+            if (locationLabel.isBlank() && !event.snapshot.placeName.isNullOrBlank()) {
+                locationLabel = event.snapshot.placeName
+            }
+            locationHint = null
+        }
+        onConsumeLocationPick(event.requestId)
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -109,7 +133,7 @@ internal fun CategoryStudio(
     ) { grants ->
         val granted = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            onRequestLocation(applySnapshot)
+            onRequestLocation(editingId)
         } else {
             locationHint = "未授予位置权限，无法读取当前位置。"
         }
@@ -131,18 +155,23 @@ internal fun CategoryStudio(
             DriftText("建立或修改领域后关闭此舱，在任务中选择所属领域。", size = 13, color = Fog)
         }
         categories.forEach { category ->
+            val categoryTaskCount = tasks.count { it.categoryId == category.id }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (selectionEnabled) {
                         OrbitAction(
-                            "${category.symbol} ${category.name} · ${tasks.count { it.categoryId == category.id }}",
+                            "${category.symbol} ${category.name} · $categoryTaskCount",
                             { onSelect(category.id, false) },
                             Modifier.weight(1f),
                             enabled = !busy,
-                            description = "查看${category.name}分类任务",
+                            description = "查看${category.name}分类任务，共 $categoryTaskCount 件",
                         )
                     } else {
-                        DriftText("${category.symbol} ${category.name}", Modifier.weight(1f), color = palette.guardCategoryColor(category.color))
+                        DriftText(
+                            "${category.symbol} ${category.name}",
+                            Modifier.weight(1f),
+                            color = palette.guardCategoryTextColor(category.color),
+                        )
                     }
                     OrbitAction(
                         "编辑",
@@ -182,12 +211,15 @@ internal fun CategoryStudio(
         CategoryPalette.chunked(3).forEach { colors ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 colors.forEach { argb ->
+                    val colorName = CategoryColorNames[CategoryPalette.indexOf(argb)]
+                    val isSelected = argb == color
                     OrbitAction(
-                        label = if (argb == color) "● 已选" else "● ${listOf("冰蓝", "赤霞", "海青", "青瓷", "藤紫", "云蓝")[CategoryPalette.indexOf(argb)]}",
+                        label = if (isSelected) "● $colorName ✓" else "● $colorName",
                         onClick = { color = argb },
                         modifier = Modifier.weight(1f),
-                        selected = color == argb,
+                        selected = isSelected,
                         enabled = !busy,
+                        description = if (isSelected) "已选领域色彩：$colorName" else "选择领域色彩：$colorName",
                         containerColor = Color(argb.toInt()).copy(alpha = if (palette.isDark) 0.18f else 0.24f),
                     )
                 }
@@ -214,26 +246,34 @@ internal fun CategoryStudio(
             size = 12,
             color = if (latitude != null && longitude != null) Lime else Fog,
         )
-        locationHint?.let { DriftText(it, size = 12, color = Coral) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OrbitAction(
-                label = if (locating) "定位中…" else "📍 使用当前位置",
-                onClick = {
-                    locationHint = null
-                    if (hasLocationPermission()) {
-                        onRequestLocation(applySnapshot)
-                    } else {
-                        permissionLauncher.launch(
-                            arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION),
-                        )
-                    }
-                },
-                modifier = Modifier.weight(1f),
-                enabled = !busy && !locating,
+        locationHint?.let {
+            DriftText(
+                it,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                size = 12,
+                color = Coral,
             )
+        }
+        OrbitAction(
+            label = if (locating) "定位中…" else "📍 使用当前位置",
+            onClick = {
+                locationHint = null
+                if (hasLocationPermission()) {
+                    onRequestLocation(editingId)
+                } else {
+                    permissionLauncher.launch(
+                        arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION),
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !busy && !locating,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OrbitAction(
                 label = if (showManualCoords) "收起坐标" else "手动坐标",
                 onClick = { showManualCoords = !showManualCoords },
+                modifier = Modifier.weight(1f),
                 enabled = !busy,
             )
             if (latitude != null || longitude != null || locationLabel.isNotBlank()) {
@@ -247,6 +287,7 @@ internal fun CategoryStudio(
                         lonInput = ""
                         locationHint = null
                     },
+                    modifier = Modifier.weight(1f),
                     enabled = !busy,
                     description = "清除领域定位",
                 )
@@ -319,10 +360,16 @@ internal fun CategoryStudio(
         }
         DriftText("分类可自定义。删除领域时，任务会保留并归入未分类。", size = 12, color = Fog)
     }
-    if (deleted != null) ConfirmChamber(
-        "删除「${deleted.name}」？",
-        "这个领域中的 ${tasks.count { it.categoryId == deleted.id }} 个任务将移入「未分类」。任务内容不会被删除。",
-        "仅删除领域", busy, { confirmDeleteId = null },
-        { onDelete(deleted.id) { confirmDeleteId = null; reset() } },
-    )
+    if (deleted != null) {
+        ConfirmChamber(
+            title = "删除「${deleted.name}」？",
+            body = "这个领域中的 ${tasks.count { it.categoryId == deleted.id }} 个任务将移入「未分类」。任务内容不会被删除。",
+            confirm = "仅删除领域",
+            busy = busy,
+            onDismiss = { confirmDeleteId = null },
+            onConfirm = { onDelete(deleted.id) { confirmDeleteId = null; reset() } },
+            message = message,
+            isError = isError,
+        )
+    }
 }

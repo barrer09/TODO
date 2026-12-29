@@ -45,7 +45,8 @@ object LocationRules {
 
         val sinHalfLat = sin(dLat / 2.0)
         val sinHalfLon = sin(dLon / 2.0)
-        val a = sinHalfLat * sinHalfLat + cos(radLat1) * cos(radLat2) * sinHalfLon * sinHalfLon
+        val a = (sinHalfLat * sinHalfLat + cos(radLat1) * cos(radLat2) * sinHalfLon * sinHalfLon)
+            .coerceIn(0.0, 1.0)
         val c = 2.0 * atan2(sqrt(a), sqrt(1.0 - a))
         return EARTH_RADIUS_METERS * c
     }

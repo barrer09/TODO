@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!-- Android 11 及以下：任务、分类、分类坐标与定位缓存均不备份。
-         整域排除同时覆盖 SQLite 的 WAL/SHM 附属文件；新增本机存储时须复核此边界。 -->
+    <!-- Android 11 及以下：全量排除所有本机域，防止任何数据库、偏好或文件参与自动备份。 -->
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
     <exclude domain="database" path="." />
     <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
 </full-backup-content>

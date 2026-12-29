@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -63,13 +65,10 @@ import com.drift.todo.ui.semantics.DriftSemantics
 import com.drift.todo.ui.theme.DriftPalette
 import com.drift.todo.ui.theme.LocalDriftPalette
 import java.time.ZoneId
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlinx.coroutines.android.awaitFrame
 
 internal const val UncategorizedOrbKey = "__uncategorized__"
@@ -123,18 +122,7 @@ fun DriftNebulaField(
     var timeSec by remember { mutableFloatStateOf(0f) }
     var draggingTaskId by remember { mutableStateOf<String?>(null) }
     val customAnchors = remember { mutableStateMapOf<String, Offset>() }
-    var panOffset by remember(selectedCategoryKey) { mutableStateOf(Offset.Zero) }
-
-    LaunchedEffect(effectiveAnimate) {
-        if (!effectiveAnimate) return@LaunchedEffect
-        var startNanos = -1L
-        val baseTime = timeSec
-        while (true) {
-            val frameNanos = awaitFrame()
-            if (startNanos < 0L) startNanos = frameNanos
-            timeSec = baseTime + (frameNanos - startNanos) / 1_000_000_000f
-        }
-    }
+    var panOffset by remember(selectedCategoryKey, searchQuery) { mutableStateOf(Offset.Zero) }
 
     val searching = searchQuery.isNotBlank() && selectedCategoryKey == null
     val visibleTasks = remember(tasks, selectedCategoryKey, searching) {
@@ -148,37 +136,55 @@ fun DriftNebulaField(
 
     // Fog is lazy: its truth depends on the clock, so it is evaluated afresh, not remembered.
     val fogNow = System.currentTimeMillis()
-    val orbs = buildList {
-        categories.forEach { cat ->
-            val catTasks = tasks.filter { it.categoryId == cat.id }
+    val orbs = if (selectedCategoryKey == null && !searching) {
+        buildList {
+            categories.forEach { cat ->
+                val catTasks = tasks.filter { it.categoryId == cat.id }
+                add(
+                    OrbSpec(
+                        key = cat.id,
+                        name = cat.name,
+                        symbol = cat.symbol,
+                        color = palette.guardCategoryColor(cat.color),
+                        count = catTasks.count { !FogRules.isFoggy(it, fogNow) },
+                        highCount = catTasks.count {
+                            it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow)
+                        },
+                        fogCount = catTasks.count { FogRules.isFoggy(it, fogNow) },
+                    ),
+                )
+            }
+            val uncategorized = tasks.filter { it.categoryId == null }
             add(
                 OrbSpec(
-                    key = cat.id,
-                    name = cat.name,
-                    symbol = cat.symbol,
-                    color = palette.guardCategoryColor(cat.color),
-                    count = catTasks.count { !FogRules.isFoggy(it, fogNow) },
-                    highCount = catTasks.count {
+                    key = UncategorizedOrbKey,
+                    name = "随手记",
+                    symbol = "◇",
+                    color = palette.info,
+                    count = uncategorized.count { !FogRules.isFoggy(it, fogNow) },
+                    highCount = uncategorized.count {
                         it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow)
                     },
-                    fogCount = catTasks.count { FogRules.isFoggy(it, fogNow) },
+                    fogCount = uncategorized.count { FogRules.isFoggy(it, fogNow) },
                 ),
             )
         }
-        val uncategorized = tasks.filter { it.categoryId == null }
-        add(
-            OrbSpec(
-                key = UncategorizedOrbKey,
-                name = "随手记",
-                symbol = "◇",
-                color = palette.info,
-                count = uncategorized.count { !FogRules.isFoggy(it, fogNow) },
-                highCount = uncategorized.count {
-                    it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow)
-                },
-                fogCount = uncategorized.count { FogRules.isFoggy(it, fogNow) },
-            ),
-        )
+    } else {
+        emptyList()
+    }
+
+    val hasAnimatingContent = (selectedCategoryKey == null && !searching && orbs.isNotEmpty()) ||
+        ((selectedCategoryKey != null || searching) && visibleTasks.isNotEmpty())
+
+    LaunchedEffect(effectiveAnimate, hasAnimatingContent) {
+        if (!effectiveAnimate || !hasAnimatingContent) return@LaunchedEffect
+        var startNanos = -1L
+        val baseTime = timeSec
+        while (true) {
+            val frameNanos = awaitFrame()
+            if (startNanos < 0L) startNanos = frameNanos
+            timeSec = baseTime + (frameNanos - startNanos) / 1_000_000_000f
+        }
     }
 
     val center = Offset(fieldSize.width / 2f, fieldSize.height / 2f)
@@ -187,34 +193,58 @@ fun DriftNebulaField(
         if (fieldSize.width > 0 && fieldSize.height > 0) min(92.dp.toPx(), maxFit) else 92.dp.toPx()
     }
 
-    val highTasks = visibleTasks.filter { it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow) }
+    val allHighTasks = visibleTasks.filter { it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow) }
+    val maxFocusFit = with(density) {
+        (((focusRadiusPx * 1.7f - 66.dp.toPx()) / 68.dp.toPx()).toInt() + 1).coerceIn(1, 3)
+    }
+    val focusHighTasks = if (selectedCategoryKey != null) allHighTasks.take(maxFocusFit) else emptyList()
+    val focusHighIds = remember(focusHighTasks) { focusHighTasks.mapTo(HashSet()) { it.id } }
     val outerTasks = if (selectedCategoryKey != null) {
-        visibleTasks.filterNot { it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow) }
+        val overflowHigh = allHighTasks.drop(maxFocusFit)
+        val nonHigh = visibleTasks.filterNot { it.priority == Priority.HIGH && !it.isCompleted && !FogRules.isFoggy(it, fogNow) }
+        overflowHigh + nonHigh
     } else {
         visibleTasks
     }
 
-    val outerInnerRadiusPx = with(density) {
+    val pillBoxWidthPx = with(density) { 188.dp.toPx() }
+    val pillBoxHeightPx = with(density) { 74.dp.toPx() }
+    val pillGapPx = with(density) { 12.dp.toPx() }
+    val outerInnerRxPx = with(density) {
+        if (selectedCategoryKey != null) focusRadiusPx + 108.dp.toPx() else 120.dp.toPx()
+    }
+    val outerInnerRyPx = with(density) {
         if (selectedCategoryKey != null) focusRadiusPx + 50.dp.toPx() else 92.dp.toPx()
     }
-    val ringStepPx = with(density) { 80.dp.toPx() }
-    val slotArcWidthPx = with(density) { 184.dp.toPx() }
-    val outerLayout = remember(outerTasks.size, outerInnerRadiusPx, ringStepPx, slotArcWidthPx) {
-        NebulaRingLayout.packOuterRings(
+    val reservedHalfWidthPx = with(density) { if (focusHighTasks.isNotEmpty()) 93.dp.toPx() else 0f }
+    val reservedHalfHeightPx = with(density) {
+        if (focusHighTasks.isNotEmpty()) ((focusHighTasks.size - 1) * 68.dp.toPx()) / 2f + 33.dp.toPx() else 0f
+    }
+    val outerLayout = remember(
+        outerTasks.size, outerInnerRxPx, outerInnerRyPx, pillBoxWidthPx, pillBoxHeightPx, pillGapPx,
+        reservedHalfWidthPx, reservedHalfHeightPx,
+    ) {
+        NebulaRingLayout.packNonOverlappingRings(
             count = outerTasks.size,
-            innerRadius = outerInnerRadiusPx,
-            ringStep = ringStepPx,
-            slotArcWidth = slotArcWidthPx,
+            innerRadiusX = outerInnerRxPx,
+            innerRadiusY = outerInnerRyPx,
+            pillWidth = pillBoxWidthPx,
+            pillHeight = pillBoxHeightPx,
+            gapX = pillGapPx,
+            gapY = pillGapPx,
+            reservedHalfWidth = reservedHalfWidthPx,
+            reservedHalfHeight = reservedHalfHeightPx,
         )
     }
 
-    val (maxPanX, maxPanY) = remember(outerLayout.maxRadius, fieldSize, density) {
+    val (maxPanX, maxPanY) = remember(outerLayout.maxExtentX, outerLayout.maxExtentY, fieldSize, density, outerTasks.isEmpty()) {
         if (fieldSize.width <= 0 || fieldSize.height <= 0 || outerTasks.isEmpty()) {
             0f to 0f
         } else {
             with(density) {
                 NebulaRingLayout.panLimits(
-                    maxRadius = outerLayout.maxRadius,
+                    maxExtentX = outerLayout.maxExtentX,
+                    maxExtentY = outerLayout.maxExtentY,
                     viewportWidth = fieldSize.width.toFloat(),
                     viewportHeight = fieldSize.height.toFloat(),
                     bubbleHalfWidth = 96.dp.toPx(),
@@ -225,7 +255,7 @@ fun DriftNebulaField(
         }
     }
 
-    LaunchedEffect(maxPanX, maxPanY) {
+    LaunchedEffect(selectedCategoryKey, searchQuery, maxPanX, maxPanY) {
         panOffset = Offset(
             panOffset.x.coerceIn(-maxPanX, maxPanX),
             panOffset.y.coerceIn(-maxPanY, maxPanY),
@@ -241,7 +271,7 @@ fun DriftNebulaField(
             .onSizeChanged { fieldSize = it }
             .then(
                 if ((selectedCategoryKey != null || searching) && (maxPanX > 0f || maxPanY > 0f)) {
-                    Modifier.pointerInput(maxPanX, maxPanY) {
+                    Modifier.pointerInput(selectedCategoryKey, searchQuery, maxPanX, maxPanY) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
                             panOffset = Offset(
@@ -258,9 +288,10 @@ fun DriftNebulaField(
         MistBackdrop(
             palette = palette,
             isLevel2 = selectedCategoryKey != null,
+            isSearching = searching,
             center = visualCenter,
             focusRadiusPx = focusRadiusPx,
-            outerRingRadii = outerLayout.slots.map { it.radius }.distinct(),
+            outerRings = outerLayout.rings,
             modifier = Modifier.fillMaxSize().clearAndSetSemantics { },
         )
 
@@ -291,7 +322,8 @@ fun DriftNebulaField(
                     TaskBubbleLayer(
                         palette = palette,
                         tasks = visibleTasks,
-                        highTasks = highTasks,
+                        focusHighTasks = focusHighTasks,
+                        focusHighIds = focusHighIds,
                         outerTasks = outerTasks,
                         outerLayout = outerLayout,
                         categories = categories,
@@ -302,8 +334,16 @@ fun DriftNebulaField(
                         allowFocusDrag = selectedCategoryKey != null,
                         draggingTaskId = draggingTaskId,
                         customAnchors = customAnchors,
+                        onPanTowardCenter = { delta ->
+                            if (maxPanX > 0f || maxPanY > 0f) {
+                                panOffset = Offset(
+                                    (panOffset.x + delta.x).coerceIn(-maxPanX, maxPanX),
+                                    (panOffset.y + delta.y).coerceIn(-maxPanY, maxPanY),
+                                )
+                            }
+                        },
                         onDragStart = { draggingTaskId = it },
-                        onDragEnd = { id, pos ->
+                        onDragEnd = { id, pos, startedInFocus ->
                             draggingTaskId = null
                             val dragged = visibleTasks.firstOrNull { it.id == id }
                             if (selectedCategoryKey != null && dragged != null && !dragged.isCompleted &&
@@ -312,7 +352,7 @@ fun DriftNebulaField(
                                 val inFocus = hypot(pos.x - visualCenter.x, pos.y - visualCenter.y) <= focusRadiusPx
                                 when {
                                     inFocus -> onSetPriority(id, Priority.HIGH)
-                                    dragged.priority == Priority.HIGH -> onSetPriority(id, Priority.NORMAL)
+                                    startedInFocus && dragged.priority == Priority.HIGH -> onSetPriority(id, Priority.NORMAL)
                                 }
                             }
                         },
@@ -333,39 +373,50 @@ fun DriftNebulaField(
 private fun MistBackdrop(
     palette: DriftPalette,
     isLevel2: Boolean,
+    isSearching: Boolean,
     center: Offset,
     focusRadiusPx: Float,
-    outerRingRadii: List<Float>,
+    outerRings: List<NebulaRingLayout.RingSpec>,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
 
-        if (isLevel2) {
-            drawCircle(
-                Brush.radialGradient(
-                    listOf(palette.focus.copy(alpha = if (palette.isDark) 0.13f else 0.10f), Color.Transparent),
-                    center,
-                    focusRadiusPx,
-                ),
-                radius = focusRadiusPx,
-                center = center,
-            )
-            drawCircle(
-                palette.focusRing,
-                radius = focusRadiusPx,
-                center = center,
-                style = Stroke(1.dp.toPx()),
-            )
-            val rings = outerRingRadii.ifEmpty { listOf(min(w, h) * 0.42f) }
-            rings.forEach { radius ->
+        if (isLevel2 || isSearching) {
+            if (isLevel2) {
                 drawCircle(
-                    palette.orbitLine,
-                    radius = radius,
+                    Brush.radialGradient(
+                        listOf(palette.focus.copy(alpha = if (palette.isDark) 0.13f else 0.10f), Color.Transparent),
+                        center,
+                        focusRadiusPx,
+                    ),
+                    radius = focusRadiusPx,
+                    center = center,
+                )
+                drawCircle(
+                    palette.focusRing,
+                    radius = focusRadiusPx,
                     center = center,
                     style = Stroke(1.dp.toPx()),
                 )
+            }
+            if (outerRings.isEmpty()) {
+                drawCircle(
+                    palette.orbitLine,
+                    radius = min(w, h) * 0.42f,
+                    center = center,
+                    style = Stroke(1.dp.toPx()),
+                )
+            } else {
+                outerRings.forEach { ring ->
+                    drawOval(
+                        color = palette.orbitLine,
+                        topLeft = Offset(center.x - ring.radiusX, center.y - ring.radiusY),
+                        size = Size(ring.radiusX * 2f, ring.radiusY * 2f),
+                        style = Stroke(1.dp.toPx()),
+                    )
+                }
             }
         } else {
             val c = Offset(w / 2f, h / 2f)
@@ -534,6 +585,7 @@ private fun CategoryOrbLayer(
                     fontSize = 11.sp,
                     fontWeight = if (orb.highCount > 0) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -544,7 +596,8 @@ private fun CategoryOrbLayer(
 private fun TaskBubbleLayer(
     palette: DriftPalette,
     tasks: List<TaskItem>,
-    highTasks: List<TaskItem>,
+    focusHighTasks: List<TaskItem>,
+    focusHighIds: Set<String>,
     outerTasks: List<TaskItem>,
     outerLayout: NebulaRingLayout.LayoutResult,
     categories: List<Category>,
@@ -555,8 +608,9 @@ private fun TaskBubbleLayer(
     allowFocusDrag: Boolean,
     draggingTaskId: String?,
     customAnchors: MutableMap<String, Offset>,
+    onPanTowardCenter: (Offset) -> Unit,
     onDragStart: (String) -> Unit,
-    onDragEnd: (String, Offset) -> Unit,
+    onDragEnd: (String, Offset, Boolean) -> Unit,
     onDragCancel: () -> Unit,
     onTaskClick: (String) -> Unit,
     onToggleComplete: (String, Boolean) -> Unit,
@@ -570,272 +624,303 @@ private fun TaskBubbleLayer(
     val zone = remember { ZoneId.systemDefault() }
     val marginX = with(density) { 86.dp.toPx() }
     val marginY = with(density) { 46.dp.toPx() }
+    val edgePanTriggerPx = with(density) { 24.dp.toPx() }
+    val edgePanStepPx = with(density) { 6.dp.toPx() }
     val maxAmpPx = with(density) { DriftMotion.MAX_DRIFT_AMPLITUDE_DP.dp.toPx() }
     val driftingIndices = remember(tasks.size) { DriftMotion.selectContinuousIndices(tasks.size) }
 
-    val highIndexById = remember(highTasks) { highTasks.mapIndexed { i, t -> t.id to i }.toMap() }
+    val focusIndexById = remember(focusHighTasks) { focusHighTasks.mapIndexed { i, t -> t.id to i }.toMap() }
     val outerIndexById = remember(outerTasks) { outerTasks.mapIndexed { i, t -> t.id to i }.toMap() }
+    var focusLabelSize by remember { mutableStateOf(IntSize.Zero) }
 
     if (allowFocusDrag) {
         Text(
             "优先焦点",
-            color = palette.focus.copy(alpha = 0.90f),
+            color = palette.focus.copy(alpha = 0.92f),
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = 1.5.sp,
             modifier = Modifier
                 .clearAndSetSemantics { }
+                .onSizeChanged { focusLabelSize = it }
                 .offset {
                     IntOffset(
-                        (center.x - with(density) { 26.dp.toPx() }).roundToInt(),
+                        (center.x - focusLabelSize.width / 2f).roundToInt(),
                         (center.y - focusRadiusPx + with(density) { 14.dp.toPx() }).roundToInt(),
                     )
                 },
         )
     }
 
-    tasks.forEachIndexed { idx, task ->
-        val rawCatColor = categories.firstOrNull { it.id == task.categoryId }?.color
-        val catColor = rawCatColor?.let { palette.guardCategoryColor(it) } ?: palette.info
-        val foggy = FogRules.isFoggy(task, now)
-        val overdue = TimeRules.isOverdue(task, now, zone)
-        val landingNote = TimeRules.landingNote(task, now, zone)
-        val isHigh = task.priority == Priority.HIGH && !task.isCompleted && !foggy
-        val hiIdx = if (isHigh) highIndexById[task.id] ?: 0 else -1
-        val outerIdx = if (!isHigh || !allowFocusDrag) outerIndexById[task.id] ?: 0 else -1
+    val currentCenter by rememberUpdatedState(center)
+    val currentOnPanTowardCenter by rememberUpdatedState(onPanTowardCenter)
 
-        val defaultAnchor = remember(
-            task.id,
-            isHigh,
-            allowFocusDrag,
-            hiIdx,
-            highTasks.size,
-            outerIdx,
-            outerLayout,
-            center,
-            focusRadiusPx,
-        ) {
-            if (isHigh && allowFocusDrag) {
-                if (highTasks.size <= 3) {
-                    val step = if (highTasks.size <= 1) 0f else (hiIdx - (highTasks.size - 1) / 2f)
+    tasks.forEachIndexed { idx, task ->
+        key(task.id) {
+            val rawCatColor = categories.firstOrNull { it.id == task.categoryId }?.color
+            val catColor = rawCatColor?.let { palette.guardCategoryColor(it) } ?: palette.info
+            val foggy = FogRules.isFoggy(task, now)
+            val overdue = TimeRules.isOverdue(task, now, zone)
+            val landingNote = TimeRules.landingNote(task, now, zone)
+            val isHigh = task.priority == Priority.HIGH && !task.isCompleted && !foggy
+            val inFocusSlot = allowFocusDrag && task.id in focusHighIds
+            val hiIdx = if (inFocusSlot) focusIndexById[task.id] ?: 0 else -1
+            val outerIdx = if (!inFocusSlot) outerIndexById[task.id] ?: 0 else -1
+
+            val defaultAnchor = remember(
+                task.id,
+                inFocusSlot,
+                hiIdx,
+                focusHighTasks.size,
+                outerIdx,
+                outerLayout,
+                center,
+                focusRadiusPx,
+            ) {
+                if (inFocusSlot) {
+                    val step = if (focusHighTasks.size <= 1) 0f else (hiIdx - (focusHighTasks.size - 1) / 2f)
                     val spacing = min(
-                        with(density) { 52.dp.toPx() },
-                        (focusRadiusPx * 1.55f) / highTasks.size.coerceAtLeast(1),
+                        with(density) { 68.dp.toPx() },
+                        (focusRadiusPx * 1.55f) / focusHighTasks.size.coerceAtLeast(1),
                     )
                     Offset(center.x, center.y + step * spacing)
                 } else {
-                    val innerAngle = (2.0 * PI * hiIdx / highTasks.size) - PI / 2.0
-                    val r = focusRadiusPx * 0.62f
-                    Offset(
-                        center.x + cos(innerAngle).toFloat() * r,
-                        center.y + sin(innerAngle).toFloat() * r,
-                    )
-                }
-            } else {
-                val slot = outerLayout.slots.getOrNull(outerIdx)
-                if (slot != null) {
-                    Offset(center.x + slot.offsetX, center.y + slot.offsetY)
-                } else {
-                    center
-                }
-            }
-        }
-
-        val anchor = customAnchors[task.id] ?: defaultAnchor
-        val isDragging = draggingTaskId == task.id
-        val isDrifting = idx in driftingIndices
-        val desiredAmpPx = with(density) { if (isHigh) 5.dp.toPx() else 9.dp.toPx() }
-
-        val currentAnchor by rememberUpdatedState(anchor)
-        val currentW by rememberUpdatedState(w)
-        val currentH by rememberUpdatedState(h)
-        val currentMarginX by rememberUpdatedState(marginX)
-        val currentMarginY by rememberUpdatedState(marginY)
-        val currentOnDragStart by rememberUpdatedState(onDragStart)
-        val currentOnDragEnd by rememberUpdatedState(onDragEnd)
-        val currentOnDragCancel by rememberUpdatedState(onDragCancel)
-        val dueLabel = TimeRules.dueShortLabel(task, zone)
-        val categoryName = categories.firstOrNull { it.id == task.categoryId }?.name ?: "随手记"
-
-        var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
-        val pillShape = RoundedCornerShape(999.dp)
-
-        val borderColor = when {
-            task.isCompleted -> palette.orbBorder
-            foggy -> palette.pillFogBorder
-            overdue -> palette.alert.copy(alpha = 0.85f)
-            isHigh -> palette.pillHighBorder
-            else -> palette.pillBorder
-        }
-        val ringBorderColor = when {
-            task.isCompleted -> catColor
-            overdue -> palette.alert
-            isHigh -> palette.focus
-            foggy -> palette.pillCheckRing.copy(alpha = 0.55f)
-            else -> palette.pillCheckRing
-        }
-        val pillBgModifier = when {
-            foggy -> Modifier.background(palette.pillFogFill, pillShape)
-            overdue -> Modifier.background(palette.pillOverdueFill, pillShape)
-            isHigh -> Modifier.background(
-                Brush.linearGradient(listOf(palette.pillHighFillTop, palette.pillHighFillBottom)),
-                pillShape,
-            )
-            else -> Modifier.background(palette.pillFill, pillShape)
-        }
-
-        Column(
-            Modifier
-                .onSizeChanged { bubbleSize = it }
-                .offset {
-                    IntOffset((anchor.x - bubbleSize.width / 2f).roundToInt(), (anchor.y - bubbleSize.height / 2f).roundToInt())
-                }
-                .graphicsLayer {
-                    alpha = if (foggy) 0.72f else 1f
-                    if (isDragging || !isDrifting) {
-                        translationX = 0f
-                        translationY = 0f
+                    val slot = outerLayout.slots.getOrNull(outerIdx)
+                    if (slot != null) {
+                        Offset(center.x + slot.offsetX, center.y + slot.offsetY)
                     } else {
-                        val (dx, dy) = DriftMotion.driftOffset(timeProvider(), idx, desiredAmpPx, maxAmpPx)
-                        translationX = dx
-                        translationY = dy
+                        center
                     }
                 }
-                .widthIn(min = 108.dp, max = 186.dp)
-                .then(
-                    if (allowFocusDrag && !task.isCompleted && !foggy) {
-                        Modifier.pointerInput(task.id, allowFocusDrag, task.isCompleted, foggy) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    customAnchors[task.id] = currentAnchor
-                                    currentOnDragStart(task.id)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val prev = customAnchors[task.id] ?: currentAnchor
-                                    val minX = min(currentMarginX, prev.x)
-                                    val maxX = max(currentW - currentMarginX, prev.x)
-                                    val minY = min(currentMarginY, prev.y)
-                                    val maxY = max(currentH - currentMarginY, prev.y)
-                                    customAnchors[task.id] = Offset(
-                                        (prev.x + dragAmount.x).coerceIn(minX, maxX),
-                                        (prev.y + dragAmount.y).coerceIn(minY, maxY),
-                                    )
-                                },
-                                onDragEnd = {
-                                    val finalPos = customAnchors[task.id] ?: currentAnchor
-                                    customAnchors.remove(task.id)
-                                    currentOnDragEnd(task.id, finalPos)
-                                },
-                                onDragCancel = {
-                                    customAnchors.remove(task.id)
-                                    currentOnDragCancel()
-                                },
-                            )
-                        }
-                    } else {
-                        Modifier
-                    },
-                ),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(
+            }
+
+            val anchor = customAnchors[task.id] ?: defaultAnchor
+            val isDragging = draggingTaskId == task.id
+            val isDrifting = idx in driftingIndices
+            val desiredAmpPx = with(density) { if (isHigh) 5.dp.toPx() else 9.dp.toPx() }
+
+            val currentAnchor by rememberUpdatedState(anchor)
+            val currentW by rememberUpdatedState(w)
+            val currentH by rememberUpdatedState(h)
+            val currentMarginX by rememberUpdatedState(marginX)
+            val currentMarginY by rememberUpdatedState(marginY)
+            val currentFocusRadius by rememberUpdatedState(focusRadiusPx)
+            val currentDraggingId by rememberUpdatedState(draggingTaskId)
+            val currentOnDragStart by rememberUpdatedState(onDragStart)
+            val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+            val currentOnDragCancel by rememberUpdatedState(onDragCancel)
+            val dueLabel = TimeRules.dueShortLabel(task, zone)
+            val categoryName = categories.firstOrNull { it.id == task.categoryId }?.name ?: "随手记"
+
+            var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
+            val pillShape = RoundedCornerShape(999.dp)
+
+            val borderColor = when {
+                task.isCompleted -> palette.orbBorder
+                foggy -> palette.pillFogBorder
+                overdue -> palette.alert.copy(alpha = 0.85f)
+                isHigh -> palette.pillHighBorder
+                else -> palette.pillBorder
+            }
+            val ringBorderColor = when {
+                task.isCompleted -> catColor
+                overdue -> palette.alert
+                isHigh -> palette.focus
+                foggy -> palette.fogCheckRing
+                else -> palette.pillCheckRing
+            }
+            val pillBgModifier = when {
+                foggy -> Modifier.background(palette.pillFogFill, pillShape)
+                overdue -> Modifier.background(palette.pillOverdueFill, pillShape)
+                isHigh -> Modifier.background(
+                    Brush.linearGradient(listOf(palette.pillHighFillTop, palette.pillHighFillBottom)),
+                    pillShape,
+                )
+                else -> Modifier.background(palette.pillFill, pillShape)
+            }
+
+            Column(
                 Modifier
+                    .onSizeChanged { bubbleSize = it }
+                    .offset {
+                        IntOffset((anchor.x - bubbleSize.width / 2f).roundToInt(), (anchor.y - bubbleSize.height / 2f).roundToInt())
+                    }
+                    .graphicsLayer {
+                        if (isDragging || !isDrifting) {
+                            translationX = 0f
+                            translationY = 0f
+                        } else {
+                            val (dx, dy) = DriftMotion.driftOffset(timeProvider(), idx, desiredAmpPx, maxAmpPx)
+                            translationX = dx
+                            translationY = dy
+                        }
+                    }
+                    .widthIn(min = 108.dp, max = 186.dp)
                     .then(
-                        if (!foggy && !palette.isDark) {
-                            Modifier.shadow(8.dp, pillShape, ambientColor = Color(0x20152236), spotColor = Color(0x1C152236))
+                        if (allowFocusDrag && !task.isCompleted && !foggy) {
+                            Modifier.pointerInput(task.id, allowFocusDrag, task.isCompleted, foggy) {
+                                var startedInFocus = false
+                                try {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            val start = currentAnchor
+                                            startedInFocus = hypot(
+                                                start.x - currentCenter.x,
+                                                start.y - currentCenter.y,
+                                            ) <= currentFocusRadius
+                                            customAnchors[task.id] = start
+                                            currentOnDragStart(task.id)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val prev = customAnchors[task.id] ?: currentAnchor
+                                            val minX = min(currentMarginX, prev.x)
+                                            val maxX = max(currentW - currentMarginX, prev.x)
+                                            val minY = min(currentMarginY, prev.y)
+                                            val maxY = max(currentH - currentMarginY, prev.y)
+                                            val nextX = (prev.x + dragAmount.x).coerceIn(minX, maxX)
+                                            val nextY = (prev.y + dragAmount.y).coerceIn(minY, maxY)
+                                            customAnchors[task.id] = Offset(nextX, nextY)
+
+                                            // If the user is panned away from the focus ring and drags toward the
+                                            // edge where the off-screen focus ring sits, pan back so it stays reachable.
+                                            val panDx = when {
+                                                nextX <= currentMarginX + edgePanTriggerPx && currentCenter.x < currentW * 0.25f -> edgePanStepPx
+                                                nextX >= currentW - currentMarginX - edgePanTriggerPx && currentCenter.x > currentW * 0.75f -> -edgePanStepPx
+                                                else -> 0f
+                                            }
+                                            val panDy = when {
+                                                nextY <= currentMarginY + edgePanTriggerPx && currentCenter.y < currentH * 0.25f -> edgePanStepPx
+                                                nextY >= currentH - currentMarginY - edgePanTriggerPx && currentCenter.y > currentH * 0.75f -> -edgePanStepPx
+                                                else -> 0f
+                                            }
+                                            if (panDx != 0f || panDy != 0f) {
+                                                currentOnPanTowardCenter(Offset(panDx, panDy))
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            val finalPos = customAnchors.remove(task.id) ?: currentAnchor
+                                            currentOnDragEnd(task.id, finalPos, startedInFocus)
+                                        },
+                                        onDragCancel = {
+                                            customAnchors.remove(task.id)
+                                            currentOnDragCancel()
+                                        },
+                                    )
+                                } finally {
+                                    if (customAnchors.remove(task.id) != null || currentDraggingId == task.id) {
+                                        currentOnDragCancel()
+                                    }
+                                }
+                            }
                         } else {
                             Modifier
                         },
-                    )
-                    .clip(pillShape)
-                    .then(pillBgModifier)
-                    .border(
-                        if (overdue) 1.5.dp else 1.dp,
-                        borderColor,
-                        pillShape,
-                    )
-                    .clickable(onClickLabel = DriftSemantics.openTask(task.title), role = Role.Button) { onTaskClick(task.id) }
-                    .semantics(mergeDescendants = false) {
-                        contentDescription = task.title
-                        stateDescription = DriftSemantics.taskState(task, categoryName, zone, now)
-                        customActions = DriftSemantics.taskActions(
-                            task = task,
-                            onSetCompleted = { onToggleComplete(task.id, it) },
-                            onSetPriority = { onSetPriority(task.id, it) },
-                            onSetFog = onSetFog?.let { handler -> { fog: Boolean -> handler(task.id, fog) } },
-                            foggy = foggy,
-                        )
-                    }
-                    .padding(start = 2.dp, end = 15.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
+                Row(
                     Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .toggleable(
-                            value = task.isCompleted,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Checkbox,
-                            onValueChange = { onToggleComplete(task.id, it) },
+                        .then(
+                            if (!foggy && !palette.isDark) {
+                                Modifier.shadow(8.dp, pillShape, ambientColor = Color(0x20152236), spotColor = Color(0x1C152236))
+                            } else {
+                                Modifier
+                            },
                         )
-                        .semantics {
-                            contentDescription = if (task.isCompleted) "取消完成：${task.title}" else "完成：${task.title}"
-                            stateDescription = DriftSemantics.completion(task.isCompleted)
-                        },
-                    contentAlignment = Alignment.Center,
+                        .clip(pillShape)
+                        .then(pillBgModifier)
+                        .border(
+                            if (overdue) 1.5.dp else 1.dp,
+                            borderColor,
+                            pillShape,
+                        )
+                        .clickable(onClickLabel = DriftSemantics.openTask(task.title), role = Role.Button) { onTaskClick(task.id) }
+                        .semantics(mergeDescendants = false) {
+                            contentDescription = task.title
+                            stateDescription = DriftSemantics.taskState(task, categoryName, zone, now)
+                            customActions = DriftSemantics.taskActions(
+                                task = task,
+                                onSetCompleted = { onToggleComplete(task.id, it) },
+                                onSetPriority = { onSetPriority(task.id, it) },
+                                onSetFog = onSetFog?.let { handler -> { fog: Boolean -> handler(task.id, fog) } },
+                                foggy = foggy,
+                            )
+                        }
+                        .padding(start = 2.dp, end = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Box(
                         Modifier
-                            .size(17.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(if (task.isCompleted) catColor else Color.Transparent)
-                            .border(1.5.dp, ringBorderColor, CircleShape),
+                            .toggleable(
+                                value = task.isCompleted,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Checkbox,
+                                onValueChange = { onToggleComplete(task.id, it) },
+                            )
+                            .semantics {
+                                contentDescription = if (task.isCompleted) "取消完成：${task.title}" else "完成：${task.title}"
+                                stateDescription = DriftSemantics.completion(task.isCompleted)
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (task.isCompleted) {
-                            Text("✓", color = palette.onFocus, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            Modifier
+                                .size(17.dp)
+                                .clip(CircleShape)
+                                .background(if (task.isCompleted) catColor else Color.Transparent)
+                                .border(1.5.dp, ringBorderColor, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (task.isCompleted) {
+                                Text("✓", color = palette.onFocus, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
+                    Text(
+                        text = task.title.ifBlank { "未命名事项" },
+                        color = when {
+                            foggy -> palette.fogText
+                            task.isCompleted -> palette.completedText
+                            else -> palette.text
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Text(
-                    text = task.title.ifBlank { "未命名事项" },
-                    color = if (task.isCompleted || foggy) palette.completedText else palette.text,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (overdue && landingNote != null) {
-                val label = if (dueLabel != null) "◷ $dueLabel · $landingNote" else "! $landingNote"
-                Text(
-                    label,
-                    color = palette.alert,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            } else if (dueLabel != null) {
-                val label = if (landingNote != null) "◷ $dueLabel · $landingNote" else "◷ $dueLabel"
-                Text(
-                    label,
-                    color = if (isHigh) palette.focus else palette.muted,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            if (foggy) {
-                Text(
-                    "◌ 在雾里",
-                    color = palette.completedText,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+                if (overdue && landingNote != null) {
+                    val label = if (dueLabel != null) "◷ $dueLabel · $landingNote" else "! $landingNote"
+                    Text(
+                        label,
+                        color = palette.alert,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                } else if (dueLabel != null) {
+                    val label = if (landingNote != null) "◷ $dueLabel · $landingNote" else "◷ $dueLabel"
+                    Text(
+                        label,
+                        color = if (isHigh) palette.focus else palette.muted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                if (foggy) {
+                    Text(
+                        "◌ 在雾里",
+                        color = palette.fogText,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
         }
     }

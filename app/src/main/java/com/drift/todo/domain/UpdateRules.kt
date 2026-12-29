@@ -30,17 +30,24 @@ data class AppVersion(
         for (i in 0 until limit) {
             val pa = partsA[i]
             val pb = partsB[i]
-            val numA = pa.toLongOrNull()
-            val numB = pb.toLongOrNull()
+            val isNumA = pa.isNotEmpty() && pa.all { it in '0'..'9' }
+            val isNumB = pb.isNotEmpty() && pb.all { it in '0'..'9' }
             val cmp = when {
-                numA != null && numB != null -> numA.compareTo(numB)
-                numA != null -> -1 // numeric identifiers have lower precedence than non-numeric
-                numB != null -> 1
+                isNumA && isNumB -> compareUnsignedDecimal(pa, pb)
+                isNumA -> -1 // numeric identifiers have lower precedence than non-numeric
+                isNumB -> 1
                 else -> pa.compareTo(pb, ignoreCase = true)
             }
             if (cmp != 0) return cmp
         }
         return partsA.size.compareTo(partsB.size)
+    }
+
+    private fun compareUnsignedDecimal(a: String, b: String): Int {
+        val na = a.trimStart('0').ifEmpty { "0" }
+        val nb = b.trimStart('0').ifEmpty { "0" }
+        if (na.length != nb.length) return na.length.compareTo(nb.length)
+        return na.compareTo(nb)
     }
 }
 
@@ -74,18 +81,28 @@ object UpdateRules {
         "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
     const val MAX_APK_SIZE_BYTES: Long = 100L * 1024L * 1024L
 
+    private val TrustedHosts = setOf(
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com",
+    )
+
     private val VersionPattern = Regex(
         """^[vV]?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$""",
     )
     private val Sha256HexPattern = Regex("""^[0-9a-fA-F]{64}$""")
-    private val Sha256InlinePattern = Regex("""(?i)\bsha-?256\b\s*[:=：]?\s*`?([0-9a-f]{64})`?""")
+    private val Sha256InlinePattern = Regex("""(?i)\bsha-?256\b\s*[:=：]?\s*`?([0-9a-f]{64})(?![0-9a-f])`?""")
+    private val WhitespacePattern = Regex("""\s+""")
 
     fun parseVersion(raw: String): AppVersion? {
         val trimmed = raw.trim()
         val match = VersionPattern.matchEntire(trimmed) ?: return null
         val major = match.groupValues[1].toIntOrNull() ?: return null
         val minor = match.groupValues[2].toIntOrNull() ?: return null
-        val patch = match.groupValues[3].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
+        val patchRaw = match.groupValues[3]
+        val patch = if (patchRaw.isEmpty()) 0 else patchRaw.toIntOrNull() ?: return null
         val pre = match.groupValues[4].takeIf { it.isNotEmpty() }
         return AppVersion(major, minor, patch, pre)
     }
@@ -101,17 +118,47 @@ object UpdateRules {
         parseVersion(versionName)?.preRelease != null
 
     /**
-     * Restricts update API calls, redirects, and APK downloads to HTTPS endpoints on GitHub domains.
+     * Restricts update API calls, redirects, and APK downloads to HTTPS endpoints on exact
+     * trusted GitHub / GitHub Release CDN hosts, blocking userInfo and non-standard ports.
      */
     fun isTrustedHttpsUrl(url: String): Boolean {
         val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
         if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+        if (uri.rawUserInfo != null) return false
+        if (uri.port != -1 && uri.port != 443) return false
         val host = uri.host?.lowercase(Locale.ROOT) ?: return false
-        return host == "github.com" ||
-            host == "api.github.com" ||
-            host.endsWith(".githubusercontent.com") ||
-            host.endsWith(".github.com")
+        if (host.startsWith(".")) return false
+        return host in TrustedHosts
     }
+
+    /**
+     * Stricter check for initial release metadata / asset URLs: enforces this repository's
+     * path prefix when pointing at `github.com` or `api.github.com`.
+     */
+    fun isTrustedRepoReleaseUrl(url: String): Boolean {
+        if (!isTrustedHttpsUrl(url)) return false
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+        val path = uri.rawPath.orEmpty()
+        if (hasUnsafePathSegment(path)) return false
+        return when (host) {
+            "github.com" -> pathWithin(path, "/$GITHUB_OWNER/$GITHUB_REPO/releases")
+            "api.github.com" -> pathWithin(path, "/repos/$GITHUB_OWNER/$GITHUB_REPO/releases")
+            else -> true // trusted release asset CDN hosts
+        }
+    }
+
+    private fun hasUnsafePathSegment(rawPath: String): Boolean {
+        if (rawPath.contains('\\') || rawPath.contains("%2e", ignoreCase = true) ||
+            rawPath.contains("%2f", ignoreCase = true) || rawPath.contains("%5c", ignoreCase = true)
+        ) {
+            return true
+        }
+        return rawPath.split('/').any { it == "." || it == ".." }
+    }
+
+    private fun pathWithin(path: String, prefix: String): Boolean =
+        path.equals(prefix, ignoreCase = true) || path.startsWith("$prefix/", ignoreCase = true)
 
     /** Extracts a normalized 64-char lowercase hex SHA-256 from a GitHub asset digest ("sha256:..."). */
     fun parseAssetDigest(digest: String?): String? {
@@ -127,7 +174,8 @@ object UpdateRules {
 
     /**
      * Extracts a 64-char lowercase hex SHA-256 from a checksum file (e.g. `sha256sum` output)
-     * or release notes body. Prefers a line mentioning [apkName] when multiple hashes exist.
+     * or release notes body. Prefers a line mentioning [apkName] when multiple hashes exist,
+     * and refuses a single-line checksum whose explicit filename disagrees with [apkName].
      */
     fun parseSha256FromText(text: String?, apkName: String? = null): String? {
         if (text.isNullOrBlank()) return null
@@ -135,10 +183,10 @@ object UpdateRules {
 
         // 1. Standard sha256sum format: "<64-hex>  <filename>" or "<64-hex> *<filename>"
         val sumMatches = lines.mapNotNull { line ->
-            val parts = line.split(Regex("""\s+"""), limit = 2)
+            val parts = line.split(WhitespacePattern, limit = 2)
             val hash = parts.firstOrNull()?.takeIf { Sha256HexPattern.matches(it) }?.lowercase(Locale.ROOT)
                 ?: return@mapNotNull null
-            val target = parts.getOrNull(1)?.trimStart('*')?.trim()
+            val target = parts.getOrNull(1)?.trimStart('*')?.trim()?.takeIf { it.isNotEmpty() }
             hash to target
         }
         if (sumMatches.isNotEmpty()) {
@@ -150,7 +198,9 @@ object UpdateRules {
                 }
                 if (exact != null) return exact.first
             }
-            if (sumMatches.size == 1) return sumMatches.first().first
+            if (sumMatches.size == 1 && (apkName.isNullOrBlank() || sumMatches.first().second == null)) {
+                return sumMatches.first().first
+            }
         }
 
         // 2. Inline declaration in release notes: "SHA-256: <64-hex>"

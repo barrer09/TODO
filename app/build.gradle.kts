@@ -78,6 +78,19 @@ android {
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
+val allowUnsignedRelease = providers.gradleProperty("allowUnsignedRelease").map { it.toBoolean() }.orElse(false)
+gradle.taskGraph.whenReady {
+    val buildingReleasePackage = allTasks.any { task ->
+        task.project == project && (task.name == "assembleRelease" || task.name == "bundleRelease")
+    }
+    if (buildingReleasePackage && !hasReleaseSigning && !allowUnsignedRelease.get()) {
+        throw GradleException(
+            "Release signing is not configured (missing keystore.properties). " +
+                "Configure keystore.properties or pass -PallowUnsignedRelease=true for an unsigned local build.",
+        )
+    }
+}
+
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {

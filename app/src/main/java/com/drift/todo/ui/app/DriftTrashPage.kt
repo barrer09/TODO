@@ -48,6 +48,8 @@ internal fun DriftTrashPage(
     entries: List<TrashedTask>,
     categories: List<Category>,
     busy: Boolean,
+    message: String? = null,
+    isError: Boolean = false,
     onRestore: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -56,6 +58,7 @@ internal fun DriftTrashPage(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        SyncDialogSystemBars()
         Column(
             Modifier
                 .fillMaxSize()
@@ -75,10 +78,13 @@ internal fun DriftTrashPage(
                     mono = true,
                     color = Lime,
                     weight = FontWeight.Bold,
-                    modifier = Modifier.semantics { heading() },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
                 )
                 OrbitAction("×", onDismiss, description = "关闭RECOVERY BAY / 回收站")
             }
+            OperationNotice(message, isError)
             DriftText(
                 "删除的任务在这里保留 $TRASH_RETENTION_DAYS 天。找回后回到原来的领域与时间；" +
                     "领域如果已经不在了，就回到「随手记」。",

@@ -17,6 +17,9 @@ internal interface CategoryDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(category: CategoryEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(category: CategoryEntity): Long
+
     @Query(
         "UPDATE categories SET name = :name, normalizedName = :normalizedName, " +
             "color = :color, symbol = :symbol, sortOrder = :sortOrder, " +

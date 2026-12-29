@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -25,9 +26,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,9 +38,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -51,26 +54,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.drift.todo.data.BackupFormatException
-import com.drift.todo.data.DriftBackupCodec
 import com.drift.todo.domain.FogRules
-import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.TaskStatus
 import com.drift.todo.presentation.DriftViewModel
+import com.drift.todo.presentation.UiCompletionKind
 import com.drift.todo.ui.field.DriftNebulaField
 import com.drift.todo.ui.field.UncategorizedOrbKey
 import com.drift.todo.ui.semantics.DriftPreferences
 import com.drift.todo.ui.semantics.ThemeMode
 import com.drift.todo.ui.theme.DriftTheme
 import com.drift.todo.ui.theme.LocalDriftPalette
-import com.drift.todo.update.GitHubAppUpdater
-import com.drift.todo.update.UpdateCheckResult
-import com.drift.todo.update.UpdateDownloadResult
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 @Composable
 fun DriftApp(
@@ -123,6 +118,12 @@ private fun DriftAppBody(
     val palette = LocalDriftPalette.current
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val canInstallPackages by viewModel.canInstallPackages.collectAsStateWithLifecycle()
+    val backupState by viewModel.backupState.collectAsStateWithLifecycle()
+    val locationPick by viewModel.locationPick.collectAsStateWithLifecycle()
+    val uiCompletion by viewModel.uiCompletion.collectAsStateWithLifecycle()
+
     var creating by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var newDue by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -136,40 +137,34 @@ private fun DriftAppBody(
     var showBackup by rememberSaveable { mutableStateOf(false) }
     var showUpdate by rememberSaveable { mutableStateOf(false) }
     var reduceMotion by rememberSaveable { mutableStateOf(preferences.reduceMotion) }
+    var exportIncludesLocations by rememberSaveable { mutableStateOf(false) }
+    var categoryResetSignal by rememberSaveable { mutableLongStateOf(0L) }
 
-    val updater = remember(context) { GitHubAppUpdater(context) }
-    val currentAppVersion = remember(updater) { updater.currentVersion() }
-    val updateScope = rememberCoroutineScope()
-    var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
-    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
-    var canInstallPackages by remember { mutableStateOf(updater.canRequestPackageInstalls()) }
+    val closeEditor = {
+        viewModel.clearError()
+        creating = false
+        selectedId = null
+        newDue = null
+        newCategory = null
+    }
 
-    val backupScope = rememberCoroutineScope()
-    var backupBusy by remember { mutableStateOf(false) }
-    var backupStatus by remember { mutableStateOf<String?>(null) }
-    var backupFailed by remember { mutableStateOf(false) }
-    var exportIncludesLocations by remember { mutableStateOf(false) }
+    LaunchedEffect(uiCompletion?.id) {
+        val event = uiCompletion ?: return@LaunchedEffect
+        when (event.kind) {
+            UiCompletionKind.TASK_SAVED, UiCompletionKind.TASK_DELETED -> closeEditor()
+            UiCompletionKind.CATEGORY_SAVED, UiCompletionKind.CATEGORY_DELETED -> categoryResetSignal++
+        }
+        viewModel.consumeUiCompletion(event.id)
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri != null) {
             val includeLocations = exportIncludesLocations
-            backupScope.launch {
-                backupBusy = true
-                backupFailed = false
-                backupStatus = "正在导出…"
-                try {
-                    val backup = viewModel.exportBackup(includeLocations)
-                    writeBackupDocument(context.contentResolver, uri, DriftBackupCodec.encode(backup))
-                    backupStatus = "已导出 ${backup.tasks.size} 件任务、${backup.categories.size} 个分类。"
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    backupFailed = true
-                    backupStatus = "导出失败：${error.message ?: "无法写入这个文件。"}"
-                } finally {
-                    backupBusy = false
-                }
+            val resolver = context.applicationContext.contentResolver
+            viewModel.runExportBackup(includeLocations) { json ->
+                writeBackupDocument(resolver, uri, json)
             }
         }
     }
@@ -177,25 +172,9 @@ private fun DriftAppBody(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            backupScope.launch {
-                backupBusy = true
-                backupFailed = false
-                backupStatus = "正在读取文件…"
-                try {
-                    val text = readBackupDocument(context.contentResolver, uri)
-                    val backup = DriftBackupCodec.decode(text)
-                    backupStatus = viewModel.importBackup(backup).summary()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: BackupFormatException) {
-                    backupFailed = true
-                    backupStatus = "无法导入：${error.message}"
-                } catch (_: Exception) {
-                    backupFailed = true
-                    backupStatus = "导入失败，数据未更改。"
-                } finally {
-                    backupBusy = false
-                }
+            val resolver = context.applicationContext.contentResolver
+            viewModel.runImportBackup {
+                readBackupDocument(resolver, uri)
             }
         }
     }
@@ -208,7 +187,7 @@ private fun DriftAppBody(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> viewModel.startLocationUpdates()
-                Lifecycle.Event.ON_RESUME -> canInstallPackages = updater.canRequestPackageInstalls()
+                Lifecycle.Event.ON_RESUME -> viewModel.refreshInstallPermission()
                 Lifecycle.Event.ON_STOP -> viewModel.stopLocationUpdates()
                 else -> Unit
             }
@@ -243,7 +222,6 @@ private fun DriftAppBody(
         viewModel.search("")
         showSearch = false
     }
-    val closeEditor = { viewModel.clearError(); creating = false; selectedId = null; newDue = null; newCategory = null }
 
     val levelCount = when {
         activeOrbKey == UncategorizedOrbKey -> state.tasks.count { it.categoryId == null }
@@ -285,219 +263,238 @@ private fun DriftAppBody(
             )
         }
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Column(
-            Modifier.padding(start = 22.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                Modifier.padding(start = 22.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
-                    Modifier.weight(1f).padding(end = 8.dp),
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (activeOrbKey != null) {
-                        Box(
-                            Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button) { activeOrbKey = null }
-                                .semantics { contentDescription = "返回分类星环" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            DriftText("‹", size = 24, color = palette.muted, weight = FontWeight.Light)
+                    Row(
+                        Modifier.weight(1f).padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (activeOrbKey != null) {
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) { activeOrbKey = null }
+                                    .semantics { contentDescription = "返回分类星环" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                DriftText("‹", size = 24, color = palette.muted, weight = FontWeight.Light)
+                            }
+                        }
+                        DriftText(
+                            text = when {
+                                activeOrbKey == UncategorizedOrbKey -> "随手记"
+                                activeCategory != null -> activeCategory.name
+                                else -> "DRIFT"
+                            },
+                            size = 20,
+                            weight = if (activeOrbKey == null) FontWeight.Light else FontWeight.Medium,
+                            letterSpacing = if (activeOrbKey == null) 4.5.sp else 0.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        DriftText("$levelCount 件事", size = 12, color = palette.muted, maxLines = 1, softWrap = false)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
+                        HeaderIconButton("⌕", selected = showSearch, description = "搜索任务") {
+                            viewModel.markLaunchNavigationHandled()
+                            showSearch = !showSearch
+                        }
+                        HeaderIconButton("≡", selected = false, description = "打开可线性浏览的任务视图") {
+                            viewModel.markLaunchNavigationHandled()
+                            showStructure = true
+                        }
+                        HeaderIconButton("?", selected = false, description = "使用指引") {
+                            viewModel.markLaunchNavigationHandled()
+                            showHelp = true
+                        }
+                    }
+                }
+
+                if (showSearch || state.query.text.isNotEmpty()) {
+                    Row(
+                        Modifier.padding(end = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SignalInput(state.query.text, viewModel::search, "搜索标题或备注", Modifier.weight(1f))
+                        OrbitAction("×", { viewModel.search(""); showSearch = false }, description = "清空并关闭搜索")
+                    }
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(end = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(
+                            TaskStatus.OPEN to "待办",
+                            TaskStatus.DONE to "已完成",
+                            TaskStatus.ALL to "全部",
+                        ).forEach { (status, label) ->
+                            val active = state.query.status == status
+                            Box(
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        role = Role.Button,
+                                    ) { viewModel.status(status) }
+                                    .semantics {
+                                        contentDescription = if (active) "切换任务状态：当前$label" else "切换到$label"
+                                        this.selected = active
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (active) palette.chipActiveFill else Color.Transparent)
+                                        .border(
+                                            1.dp,
+                                            if (active) palette.chipActiveBorder else Color.Transparent,
+                                            RoundedCornerShape(999.dp),
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    DriftText(
+                                        label,
+                                        size = 12,
+                                        color = if (active) palette.text else palette.muted,
+                                        weight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                    )
+                                }
+                            }
                         }
                     }
                     DriftText(
-                        text = when {
-                            activeOrbKey == UncategorizedOrbKey -> "随手记"
-                            activeCategory != null -> activeCategory.name
-                            else -> "DRIFT"
-                        },
-                        size = if (activeOrbKey == null) 20 else 20,
-                        weight = if (activeOrbKey == null) FontWeight.Light else FontWeight.Medium,
-                        letterSpacing = if (activeOrbKey == null) 4.5.sp else 0.sp,
+                        text = contextHint,
+                        size = 11,
+                        color = palette.muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.padding(start = 8.dp),
                     )
-                    DriftText("$levelCount 件事", size = 12, color = palette.muted, maxLines = 1, softWrap = false)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
-                    HeaderIconButton("⌕", selected = showSearch, description = "搜索任务") {
-                        viewModel.markLaunchNavigationHandled()
-                        showSearch = !showSearch
-                    }
-                    HeaderIconButton("≡", selected = false, description = "打开可线性浏览的任务视图") {
-                        viewModel.markLaunchNavigationHandled()
-                        showStructure = true
-                    }
-                    HeaderIconButton("?", selected = false, description = "使用指引") {
-                        viewModel.markLaunchNavigationHandled()
-                        showHelp = true
-                    }
                 }
             }
 
-            if (showSearch || state.query.text.isNotEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (state.loading) {
+                    DriftText("正在唤醒星场…", Modifier.align(Alignment.Center), color = palette.focus)
+                } else {
+                    DriftNebulaField(
+                        tasks = state.tasks,
+                        categories = state.categories,
+                        selectedCategoryKey = activeOrbKey,
+                        searchQuery = state.query.text,
+                        onSelectCategory = {
+                            viewModel.markLaunchNavigationHandled()
+                            activeOrbKey = it
+                        },
+                        onTaskClick = { selectedId = it },
+                        onToggleComplete = { id, completed -> viewModel.complete(id, completed) },
+                        onSetPriority = viewModel::setPriority,
+                        onSetFog = viewModel::setFog,
+                        modifier = Modifier.fillMaxSize(),
+                        animateMotion = !modalOpen && !reduceMotion,
+                    )
+                }
+            }
+
+            Column(Modifier.padding(horizontal = 22.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                state.message?.let { message ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.surface)
+                            .border(1.dp, palette.orbBorder, RoundedCornerShape(16.dp))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        DriftText(
+                            message,
+                            Modifier
+                                .weight(1f)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                            size = 13,
+                            color = if (state.error) Coral else Ink,
+                        )
+                        if (state.canUndo) OrbitAction("撤销", viewModel::undoDelete, enabled = !state.busy)
+                        OrbitAction("×", viewModel::dismissMessage, description = "关闭消息")
+                    }
+                }
                 Row(
-                    Modifier.padding(end = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SignalInput(state.query.text, viewModel::search, "搜索标题或备注", Modifier.weight(1f))
-                    OrbitAction("×", { viewModel.search(""); showSearch = false }, description = "清空并关闭搜索")
-                }
-            }
-
-            Row(
-                Modifier.fillMaxWidth().padding(end = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    listOf(
-                        TaskStatus.OPEN to "待办",
-                        TaskStatus.DONE to "已完成",
-                        TaskStatus.ALL to "全部",
-                    ).forEach { (status, label) ->
-                        val active = state.query.status == status
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (active) palette.chipActiveFill else Color.Transparent)
-                                .border(
-                                    1.dp,
-                                    if (active) palette.chipActiveBorder else Color.Transparent,
-                                    RoundedCornerShape(999.dp),
-                                )
-                                .clickable(role = Role.Button) { viewModel.status(status) }
-                                .semantics {
-                                    contentDescription = if (active) "切换任务状态：当前$label" else "切换到$label"
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (state.trash.isNotEmpty()) {
+                            OrbitAction(
+                                label = "回收站 ${state.trash.size}",
+                                onClick = { showTrash = true },
+                                enabled = !state.loading && !state.busy,
+                                description = "打开回收站，${state.trash.size} 件已删除任务",
+                            )
+                        } else if (activeOrbKey == null) {
+                            OrbitAction(
+                                label = "＋ 分类",
+                                onClick = {
+                                    viewModel.markLaunchNavigationHandled()
+                                    showCategories = true
+                                },
+                                enabled = !state.loading && !state.busy,
+                                description = "管理分类",
+                            )
+                        } else {
                             DriftText(
-                                label,
+                                text = "${state.allTasks.count { it.isCompleted }} 件已完成",
                                 size = 12,
-                                color = if (active) palette.text else palette.muted,
-                                weight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                color = palette.muted,
+                            )
+                        }
+                        if (state.trash.isNotEmpty() && activeOrbKey == null) {
+                            OrbitAction(
+                                label = "＋ 分类",
+                                onClick = {
+                                    viewModel.markLaunchNavigationHandled()
+                                    showCategories = true
+                                },
+                                enabled = !state.loading && !state.busy,
+                                description = "管理分类",
                             )
                         }
                     }
-                }
-                DriftText(
-                    text = contextHint,
-                    size = 11,
-                    color = palette.muted.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-        }
-
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (state.loading) {
-                DriftText("正在唤醒星场…", Modifier.align(Alignment.Center), color = palette.focus)
-            } else {
-                DriftNebulaField(
-                    tasks = state.tasks,
-                    categories = state.categories,
-                    selectedCategoryKey = activeOrbKey,
-                    searchQuery = state.query.text,
-                    onSelectCategory = {
-                        viewModel.markLaunchNavigationHandled()
-                        activeOrbKey = it
-                    },
-                    onTaskClick = { selectedId = it },
-                    onToggleComplete = { id, completed -> viewModel.complete(id, completed) },
-                    onSetPriority = viewModel::setPriority,
-                    onSetFog = viewModel::setFog,
-                    modifier = Modifier.fillMaxSize(),
-                    animateMotion = !modalOpen && !reduceMotion,
-                )
-            }
-        }
-
-        Column(Modifier.padding(horizontal = 22.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            state.message?.let { message ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.surface)
-                        .border(1.dp, palette.orbBorder, RoundedCornerShape(16.dp))
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    DriftText(message, Modifier.weight(1f), size = 13, color = if (state.error) Coral else Ink)
-                    if (state.canUndo) OrbitAction("撤销", viewModel::undoDelete, enabled = !state.busy)
-                    OrbitAction("×", viewModel::dismissMessage, description = "关闭消息")
+                    OrbitAction(
+                        label = "＋ 记一件事",
+                        onClick = {
+                            viewModel.markLaunchNavigationHandled()
+                            newDue = null
+                            newCategory = activeCategory?.id
+                            creating = true
+                        },
+                        selected = true,
+                        enabled = !state.loading && !state.busy,
+                        description = "新建任务",
+                    )
                 }
             }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (state.trash.isNotEmpty()) {
-                        OrbitAction(
-                            label = "回收站 ${state.trash.size}",
-                            onClick = { showTrash = true },
-                            enabled = !state.loading && !state.busy,
-                            description = "打开回收站，${state.trash.size} 件已删除任务",
-                        )
-                    } else if (activeOrbKey == null) {
-                        OrbitAction(
-                            label = "＋ 分类",
-                            onClick = {
-                                viewModel.markLaunchNavigationHandled()
-                                showCategories = true
-                            },
-                            enabled = !state.loading && !state.busy,
-                            description = "管理分类",
-                        )
-                    } else {
-                        DriftText(
-                            text = "${state.allTasks.count { it.isCompleted }} 件已完成",
-                            size = 12,
-                            color = palette.muted,
-                        )
-                    }
-                    if (state.trash.isNotEmpty() && activeOrbKey == null) {
-                        OrbitAction(
-                            label = "＋ 分类",
-                            onClick = {
-                                viewModel.markLaunchNavigationHandled()
-                                showCategories = true
-                            },
-                            enabled = !state.loading && !state.busy,
-                            description = "管理分类",
-                        )
-                    }
-                }
-                OrbitAction(
-                    label = "＋ 记一件事",
-                    onClick = {
-                        viewModel.markLaunchNavigationHandled()
-                        newDue = null
-                        newCategory = activeCategory?.id
-                        creating = true
-                    },
-                    selected = true,
-                    enabled = !state.loading && !state.busy,
-                    description = "新建任务",
-                )
-            }
         }
-    }
     }
 
     if (creating || selected != null) {
@@ -509,9 +506,11 @@ private fun DriftAppBody(
             busy = state.busy,
             message = if (showCategories) null else state.message,
             isError = if (showCategories) false else state.error,
-            onSave = { viewModel.saveTask(it, closeEditor) },
-            onComplete = { task -> viewModel.saveTask(task.copy(completedAt = if (task.isCompleted) null else System.currentTimeMillis()), closeEditor) },
-            onDelete = { task -> viewModel.deleteTask(task, closeEditor) },
+            onSave = { viewModel.saveTask(it) },
+            onComplete = { task ->
+                viewModel.saveTask(task.copy(completedAt = if (task.isCompleted) null else System.currentTimeMillis()))
+            },
+            onDelete = { task -> viewModel.deleteTask(task) },
             onManageCategories = { showCategories = true },
             onDismiss = closeEditor,
         )
@@ -526,14 +525,17 @@ private fun DriftAppBody(
             selectionEnabled = !creating && selected == null,
             currentLocation = state.currentLocation,
             locating = state.locating,
-            onRequestLocation = viewModel::fetchCurrentLocation,
+            pendingLocationPick = locationPick,
+            resetSignal = categoryResetSignal,
+            onRequestLocation = { targetId -> viewModel.requestLocationForCategory(targetId) },
+            onConsumeLocationPick = viewModel::consumeLocationPick,
             onSelect = { id, unclassified ->
                 viewModel.markLaunchNavigationHandled()
                 activeOrbKey = if (unclassified) UncategorizedOrbKey else id
                 showCategories = false
             },
-            onSave = viewModel::saveCategory,
-            onDelete = viewModel::deleteCategory,
+            onSave = { category, _ -> viewModel.saveCategory(category) },
+            onDelete = { id, _ -> viewModel.deleteCategory(id) },
             onDismiss = { viewModel.clearError(); showCategories = false },
         )
     }
@@ -542,6 +544,8 @@ private fun DriftAppBody(
             tasks = state.tasks,
             categories = state.categories,
             busy = state.busy,
+            message = state.message,
+            isError = state.error,
             onTaskClick = { showStructure = false; selectedId = it },
             onToggleComplete = { id, completed -> viewModel.complete(id, completed) },
             onSetPriority = viewModel::setPriority,
@@ -554,6 +558,8 @@ private fun DriftAppBody(
             entries = state.trash,
             categories = state.categories,
             busy = state.busy,
+            message = state.message,
+            isError = state.error,
             onRestore = viewModel::restoreFromTrash,
             onDismiss = { showTrash = false },
         )
@@ -588,6 +594,7 @@ private fun DriftAppBody(
                         Box(
                             Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(
                                     if (active) {
@@ -606,7 +613,7 @@ private fun DriftAppBody(
                                     contentDescription = "外观模式：${mode.label}"
                                     this.selected = active
                                 }
-                                .padding(vertical = 10.dp),
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             DriftText(
@@ -614,6 +621,8 @@ private fun DriftAppBody(
                                 size = 13,
                                 color = if (active) palette.onFocus else palette.text,
                                 weight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -633,7 +642,11 @@ private fun DriftAppBody(
                     )
                     .semantics {
                         contentDescription = "减少动效"
-                        stateDescription = if (reduceMotion) "已开启" else "未开启"
+                        stateDescription = if (reduceMotion) {
+                            "已开启，已暂停星尘飘移与气泡浮动"
+                        } else {
+                            "未开启，省电模式或退后台时仍会自动静止"
+                        }
                     }
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -664,18 +677,18 @@ private fun DriftAppBody(
                 label = "备份与迁移…",
                 onClick = { showHelp = false; showBackup = true },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !state.busy,
+                enabled = !state.loading && !state.busy,
                 description = "打开备份与迁移",
             )
             OrbitAction(
                 label = "检查更新…",
                 onClick = {
                     showHelp = false
-                    canInstallPackages = updater.canRequestPackageInstalls()
+                    viewModel.refreshInstallPermission()
                     showUpdate = true
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !state.busy,
+                enabled = !state.loading && !state.busy,
                 description = "打开在线更新",
             )
             DriftText(
@@ -687,80 +700,36 @@ private fun DriftAppBody(
         }
     }
     if (showUpdate) {
-        val startCheck: () -> Unit = {
-            if (updateState !is UpdateUiState.Checking && updateState !is UpdateUiState.Downloading) {
-                updateScope.launch {
-                    updateState = UpdateUiState.Checking
-                    updateState = when (val result = updater.checkForUpdate()) {
-                        is UpdateCheckResult.UpToDate -> UpdateUiState.UpToDate(result.currentVersion)
-                        is UpdateCheckResult.Available -> UpdateUiState.Available(result.release)
-                        is UpdateCheckResult.Failed -> UpdateUiState.Failed(result.message, result.fallbackUrl)
-                    }
-                }
-            }
-        }
+        val currentVersion = viewModel.currentAppVersion
         UpdateChamber(
-            currentVersionLabel = "v${currentAppVersion.versionName} (vc${currentAppVersion.versionCode})",
+            currentVersionLabel = "v${currentVersion.versionName} (vc${currentVersion.versionCode})",
             state = updateState,
             canInstallPackages = canInstallPackages,
-            onCheck = startCheck,
-            onDownload = { release ->
-                updateDownloadJob?.cancel()
-                updateDownloadJob = updateScope.launch {
-                    updateState = UpdateUiState.Downloading(release, 0L, release.apkSizeBytes)
-                    val result = updater.downloadUpdate(release) { downloaded, total ->
-                        updateState = UpdateUiState.Downloading(release, downloaded, total)
-                    }
-                    canInstallPackages = updater.canRequestPackageInstalls()
-                    updateState = when (result) {
-                        is UpdateDownloadResult.Ready -> UpdateUiState.ReadyToInstall(
-                            release = result.release,
-                            apkFile = result.apkFile,
-                            actualSha256 = result.actualSha256,
-                            sha256Verified = result.sha256Verified,
-                        )
-                        is UpdateDownloadResult.Failed -> UpdateUiState.Failed(result.message, result.fallbackUrl)
-                    }
-                }
-            },
-            onCancelDownload = {
-                updateDownloadJob?.cancel()
-                updateDownloadJob = null
-                val current = updateState
-                updateState = if (current is UpdateUiState.Downloading) {
-                    UpdateUiState.Available(current.release)
-                } else {
-                    UpdateUiState.Idle
-                }
-            },
+            onCheck = viewModel::checkForUpdate,
+            onDownload = viewModel::downloadUpdate,
+            onCancelDownload = viewModel::cancelUpdateDownload,
             onInstall = { apkFile ->
-                canInstallPackages = updater.canRequestPackageInstalls()
-                if (canInstallPackages) {
-                    runCatching { context.startActivity(updater.buildInstallIntent(apkFile)) }
-                        .onFailure {
-                            updateState = UpdateUiState.Failed("无法调起系统安装器，请改用浏览器下载安装。")
-                        }
-                }
+                val intent = viewModel.prepareInstallIntent(apkFile) ?: return@UpdateChamber
+                runCatching { context.startActivity(intent) }
+                    .onFailure {
+                        viewModel.reportUpdateError("无法调起系统安装器，请改用浏览器下载安装。")
+                    }
             },
             onOpenInstallPermission = {
-                runCatching { context.startActivity(updater.buildUnknownSourcesSettingsIntent()) }
+                runCatching { context.startActivity(viewModel.buildUnknownSourcesSettingsIntent()) }
                     .onFailure {
-                        updateState = UpdateUiState.Failed("无法打开系统安装权限设置，请在系统设置中手动开启。")
+                        viewModel.reportUpdateError("无法打开系统安装权限设置，请在系统设置中手动开启。")
                     }
             },
             onOpenBrowser = { url ->
-                runCatching { context.startActivity(updater.buildBrowserIntent(url)) }
+                runCatching { context.startActivity(viewModel.buildBrowserIntent(url)) }
                     .onFailure {
-                        updateState = UpdateUiState.Failed("设备上未找到可用的浏览器应用。")
+                        viewModel.reportUpdateError("设备上未找到可用的浏览器应用。")
                     }
             },
             onDismiss = {
-                updateDownloadJob?.cancel()
-                updateDownloadJob = null
+                viewModel.dismissUpdateChamber()
                 showUpdate = false
-                if (updateState is UpdateUiState.Downloading) {
-                    updateState = UpdateUiState.Idle
-                }
             },
         )
     }
@@ -768,20 +737,25 @@ private fun DriftAppBody(
         BackupChamber(
             taskCount = state.allTasks.size,
             categoryCount = state.categories.size,
-            busy = backupBusy || state.busy,
-            status = backupStatus,
-            statusIsError = backupFailed,
+            busy = backupState.busy || state.busy,
+            status = backupState.status,
+            statusIsError = backupState.isError,
             onExport = { includeLocations ->
-                exportIncludesLocations = includeLocations
-                val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
-                exportLauncher.launch("drift-backup-$stamp.json")
+                if (!backupState.busy && !state.busy) {
+                    exportIncludesLocations = includeLocations
+                    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+                    exportLauncher.launch("drift-backup-$stamp.json")
+                }
             },
-            onImport = { importLauncher.launch(arrayOf("*/*")) },
+            onImport = {
+                if (!backupState.busy && !state.busy) {
+                    importLauncher.launch(arrayOf("*/*"))
+                }
+            },
             onDismiss = {
-                if (!backupBusy) {
+                if (!backupState.busy) {
                     showBackup = false
-                    backupStatus = null
-                    backupFailed = false
+                    viewModel.clearBackupStatus()
                 }
             },
         )

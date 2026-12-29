@@ -165,6 +165,7 @@ class DriftRepositoryTest {
         assertEquals(deletedTask.id, restored.id)
         assertEquals("Undo after cat delete", restored.title)
         assertNull(restored.categoryId)
+        assertTrue("restoreTask must also clear deleted_tasks", repository.trash.first().isEmpty())
     }
 
     @Test
@@ -810,6 +811,121 @@ class DriftRepositoryTest {
         } finally {
             freshDb.close()
         }
+    }
+
+    @Test
+    fun exportAndCleanImportPreservesMultipleSameTitledTasks() = runTest {
+        repository.saveTask(TaskItem(id = "milk-1", title = "买牛奶", notes = "超市", createdAt = 10, updatedAt = 200))
+        repository.saveTask(TaskItem(id = "milk-2", title = "买牛奶", notes = "便利店", createdAt = 5, updatedAt = 100))
+        val backup = repository.exportBackup(includeLocations = false)
+
+        val freshDb = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext<Context>(), DriftDatabase::class.java,
+        ).build()
+        try {
+            val fresh = DriftRepository(freshDb)
+            val report = fresh.importBackup(backup)
+
+            assertEquals(2, fresh.tasks.first().size)
+            assertEquals(setOf("milk-1", "milk-2"), fresh.tasks.first().map { it.id }.toSet())
+            assertEquals(2, report.tasksAdded)
+            assertEquals(0, report.tasksSkipped)
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
+    fun importBackupSameIdRenameAndNewTaskReusingOldTitleDoNotClobber() = runTest {
+        repository.saveTask(TaskItem(id = "id-y", title = "旧标题", notes = "原笔记", createdAt = 10, updatedAt = 100))
+        val backup = DriftBackup(
+            exportedAt = 500,
+            includeLocations = false,
+            categories = emptyList(),
+            tasks = listOf(
+                TaskItem(id = "id-x", title = "旧标题", notes = "全新任务", createdAt = 20, updatedAt = 300),
+                TaskItem(id = "id-y", title = "新标题", notes = "已改名", createdAt = 10, updatedAt = 200),
+            ),
+        )
+
+        val report = repository.importBackup(backup)
+        val byId = repository.tasks.first().associateBy { it.id }
+        assertEquals(2, byId.size)
+        assertEquals("新标题", byId.getValue("id-y").title)
+        assertEquals("已改名", byId.getValue("id-y").notes)
+        assertEquals("旧标题", byId.getValue("id-x").title)
+        assertEquals("全新任务", byId.getValue("id-x").notes)
+        assertEquals(1, report.tasksUpdated)
+        assertEquals(1, report.tasksAdded)
+        assertEquals(0, report.tasksSkipped)
+    }
+
+    @Test
+    fun importBackupCategoryNameSwapAndInitializeWithPreExistingDefaultsSucceed() = runTest {
+        // Pre-existing "工作" before initialize() must not break seeding or trash purge.
+        repository.saveCategory(Category(id = "cat-a", name = "工作", color = 0xFF8587FFL, symbol = "◈"))
+        repository.saveCategory(Category(id = "cat-b", name = "生活", color = 0xFFFF987CL, symbol = "○"))
+        repository.initialize()
+        val namesAfterInit = repository.categories.first().map(Category::name).toSet()
+        assertTrue(namesAfterInit.containsAll(setOf("工作", "生活", "学习")))
+
+        // Swapping names of cat-a and cat-b in one backup must not hit UNIQUE(normalizedName).
+        val swapBackup = DriftBackup(
+            exportedAt = 100,
+            includeLocations = false,
+            categories = listOf(
+                Category(id = "cat-a", name = "生活", color = 0xFF8587FFL, symbol = "◈"),
+                Category(id = "cat-b", name = "工作", color = 0xFFFF987CL, symbol = "○"),
+            ),
+            tasks = emptyList(),
+        )
+        val report = repository.importBackup(swapBackup)
+        val byId = repository.categories.first().associateBy { it.id }
+        assertEquals("生活", byId.getValue("cat-a").name)
+        assertEquals("工作", byId.getValue("cat-b").name)
+        assertEquals(2, report.categoriesUpdated)
+    }
+
+    @Test
+    fun setCompletedIgnoresNoOpStateWithoutBumpingUpdatedAt() = runTest {
+        val id = UUID.randomUUID().toString()
+        repository.saveTask(task(id = id, title = "No-op complete"))
+        repository.setCompleted(id = id, completed = true, now = 1000L)
+        repository.setCompleted(id = id, completed = true, now = 9999L)
+        val after = repository.tasks.first().single()
+        assertEquals(1000L, after.completedAt)
+        assertEquals(1000L, after.updatedAt)
+    }
+
+    @Test
+    fun importBackupCategoryRenameBlockedByOutsiderDoesNotReleaseItsOldName() = runTest {
+        repository.saveCategory(Category(id = "cat-1", name = "工作", color = 0xFF8587FFL, symbol = "◈"))
+        repository.saveCategory(Category(id = "cat-2", name = "生活", color = 0xFFFF987CL, symbol = "○"))
+        repository.saveCategory(Category(id = "cat-3", name = "学习", color = 0xFF67DDC3L, symbol = "△"))
+        repository.saveTask(TaskItem(id = "t-1", title = "跟着走", categoryId = "cat-2", createdAt = 1, updatedAt = 1))
+
+        // cat-1 wants a name owned by cat-3 (not in the file), so it must stay; cat-2 then wants cat-1's name.
+        val backup = DriftBackup(
+            exportedAt = 100,
+            includeLocations = false,
+            categories = listOf(
+                Category(id = "cat-1", name = "学习", color = 0xFF8587FFL, symbol = "◈"),
+                Category(id = "cat-2", name = "工作", color = 0xFFFF987CL, symbol = "○"),
+            ),
+            tasks = listOf(
+                TaskItem(id = "t-2", title = "新任务", categoryId = "cat-2", createdAt = 2, updatedAt = 2),
+            ),
+        )
+
+        val report = repository.importBackup(backup)
+        val byId = repository.categories.first().associateBy { it.id }
+        assertEquals("工作", byId.getValue("cat-1").name)
+        assertEquals("生活", byId.getValue("cat-2").name)
+        assertEquals("学习", byId.getValue("cat-3").name)
+        assertEquals(0, report.categoriesUpdated)
+        assertEquals(2, report.categoriesLinked)
+        // The incoming task follows the surviving owner of the name it asked for.
+        assertEquals("cat-1", repository.tasks.first().first { it.id == "t-2" }.categoryId)
     }
 
     private fun task(

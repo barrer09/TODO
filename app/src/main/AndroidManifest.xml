@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- 本机数据不参与云备份；dataExtractionRules 另行禁止 Android 12+ 设备迁移。 -->
+    <!-- 本机数据不参与云备份；dataExtractionRules 另行禁止 Android 12+ 设备迁移；全版本禁止明文流量。 -->
     <application
         android:name=".DriftApplication"
         android:allowBackup="false"
@@ -14,7 +14,8 @@
         android:label="@string/app_name"
         android:roundIcon="@drawable/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Drift">
+        android:theme="@style/Theme.Drift"
+        android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
             android:exported="true">

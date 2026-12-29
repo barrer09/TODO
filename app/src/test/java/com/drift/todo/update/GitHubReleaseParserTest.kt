@@ -126,4 +126,57 @@ class GitHubReleaseParserTest {
     fun parseLatestReleaseRejectsMalformedJson() {
         GitHubReleaseParser.parseLatestRelease("{broken")
     }
+
+    @Test
+    fun parseLatestReleaseRefusesUnsignedOrDebugOnlyReleasesAndMismatchedChecksumFallback() {
+        val unsignedOnly = """
+            {
+              "tag_name": "v0.2.0",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "app-release-unsigned.apk",
+                  "size": 1000,
+                  "browser_download_url": "https://github.com/barrer09/TODO/releases/download/v0.2.0/app-release-unsigned.apk"
+                },
+                {
+                  "name": "app-debug.apk",
+                  "size": 1000,
+                  "browser_download_url": "https://github.com/barrer09/TODO/releases/download/v0.2.0/app-debug.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        assertNull(GitHubReleaseParser.parseLatestRelease(unsignedOnly))
+
+        val mismatchedChecksum = """
+            {
+              "tag_name": "v0.2.0",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "drift-0.2.0.apk",
+                  "size": 1000,
+                  "browser_download_url": "https://github.com/barrer09/TODO/releases/download/v0.2.0/drift-0.2.0.apk"
+                },
+                {
+                  "name": "app-debug.apk.sha256",
+                  "size": 90,
+                  "browser_download_url": "https://github.com/barrer09/TODO/releases/download/v0.2.0/app-debug.apk.sha256"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = GitHubReleaseParser.parseLatestRelease(mismatchedChecksum)
+        assertNotNull(parsed)
+        assertNull(parsed!!.checksumAssetUrl)
+    }
+
+    @Test(expected = UpdateFormatException::class)
+    fun parseLatestReleaseRejectsExcessiveNestingWithoutStackOverflow() {
+        val deeplyNested = "[".repeat(64) + "]".repeat(64)
+        GitHubReleaseParser.parseLatestRelease(deeplyNested)
+    }
 }

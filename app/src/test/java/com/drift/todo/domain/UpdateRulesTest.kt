@@ -31,8 +31,39 @@ class UpdateRulesTest {
         assertFalse(UpdateRules.isTrustedHttpsUrl("http://github.com/barrer09/TODO/releases"))
         assertFalse(UpdateRules.isTrustedHttpsUrl("https://evil.example.com/app.apk"))
         assertFalse(UpdateRules.isTrustedHttpsUrl("https://github.com.evil.example/app.apk"))
+        assertFalse(UpdateRules.isTrustedHttpsUrl("https://evil.com@github.com/barrer09/TODO/releases"))
+        assertFalse(UpdateRules.isTrustedHttpsUrl("https://github.com:8443/barrer09/TODO/releases"))
+        assertFalse(UpdateRules.isTrustedHttpsUrl("https://raw.githubusercontent.com/attacker/repo/main/app.apk"))
+        assertFalse(UpdateRules.isTrustedHttpsUrl("https://evil.github.com/app.apk"))
         assertFalse(UpdateRules.isTrustedHttpsUrl("file:///sdcard/app.apk"))
         assertFalse(UpdateRules.isTrustedHttpsUrl(""))
+
+        assertTrue(UpdateRules.isTrustedRepoReleaseUrl("https://github.com/barrer09/TODO/releases/download/v0.1.0/drift.apk"))
+        assertFalse(UpdateRules.isTrustedRepoReleaseUrl("https://github.com/other/repo/releases/download/v0.1.0/drift.apk"))
+    }
+
+    @Test
+    fun trustedRepoUrlRejectsDotSegmentsAndSiblingPrefixes() {
+        assertTrue(UpdateRules.isTrustedRepoReleaseUrl("https://github.com/barrer09/TODO/releases"))
+        assertFalse(UpdateRules.isTrustedRepoReleaseUrl("https://github.com/barrer09/TODO/releases-evil/app.apk"))
+        assertFalse(UpdateRules.isTrustedRepoReleaseUrl("https://github.com/barrer09/TODO/releases/../../other/repo/app.apk"))
+        assertFalse(UpdateRules.isTrustedRepoReleaseUrl("https://github.com/barrer09/TODO/releases/%2e%2e/%2e%2e/other/app.apk"))
+        assertFalse(UpdateRules.isTrustedRepoReleaseUrl("https://api.github.com/repos/barrer09/TODO/releasesX"))
+    }
+
+    @Test
+    fun parseVersionRejectsOverflowPatchAndHandlesNegativePreReleaseIdentifiers() {
+        assertNull(UpdateRules.parseVersion("1.0.999999999999"))
+        // "-1" is not a SemVer numeric identifier, so numeric "0" has lower precedence than "-1".
+        assertTrue(UpdateRules.isNewer("1.0.0--1", "1.0.0-0"))
+    }
+
+    @Test
+    fun sha256ParsingRejectsSingleLineFilenameMismatchAndSha512Truncation() {
+        val hashA = "a".repeat(64)
+        val sha512 = "b".repeat(128)
+        assertNull(UpdateRules.parseSha256FromText("$hashA  app-debug.apk", "drift-0.1.0.apk"))
+        assertNull(UpdateRules.parseSha256FromText("SHA-256: $sha512", "drift-0.1.0.apk"))
     }
 
     @Test

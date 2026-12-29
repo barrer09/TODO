@@ -4,8 +4,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.spring
@@ -166,7 +170,26 @@ internal fun rememberMotionEnvironment(): MotionEnvironment {
             }
         }
         val receiverRegistered = runCatching {
-            context.registerReceiver(powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+            ContextCompat.registerReceiver(
+                context,
+                powerReceiver,
+                IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            true
+        }.getOrDefault(false)
+
+        val scaleObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                animatorScale = readSystemAnimatorScale(context)
+            }
+        }
+        val observerRegistered = runCatching {
+            context.contentResolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+                false,
+                scaleObserver,
+            )
             true
         }.getOrDefault(false)
 
@@ -174,6 +197,9 @@ internal fun rememberMotionEnvironment(): MotionEnvironment {
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             if (receiverRegistered) {
                 runCatching { context.unregisterReceiver(powerReceiver) }
+            }
+            if (observerRegistered) {
+                runCatching { context.contentResolver.unregisterContentObserver(scaleObserver) }
             }
         }
     }

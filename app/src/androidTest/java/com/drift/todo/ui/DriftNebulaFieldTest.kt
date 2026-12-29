@@ -421,19 +421,71 @@ class DriftNebulaFieldTest {
             }
         }
 
-        // Use unclipped positionInRoot + size/2 because outer rings expand past the viewport clip.
-        val centers = (1..50).map { i ->
+        // Verify real 2D AABB non-overlap (using unclipped positionInRoot + rendered size) across all 50 bubbles.
+        val rects = (1..50).map { i ->
             val node = compose.onNodeWithContentDescription("事项$i").fetchSemanticsNode()
-            Offset(
-                node.positionInRoot.x + node.size.width / 2f,
-                node.positionInRoot.y + node.size.height / 2f,
+            androidx.compose.ui.geometry.Rect(
+                left = node.positionInRoot.x,
+                top = node.positionInRoot.y,
+                right = node.positionInRoot.x + node.size.width,
+                bottom = node.positionInRoot.y + node.size.height,
             )
         }
-        // Every pair of task bubbles must remain distinct (no edge clamping pile-up).
-        for (i in centers.indices) {
-            for (j in i + 1 until centers.size) {
-                val dist = hypot(centers[i].x - centers[j].x, centers[i].y - centers[j].y)
-                assertTrue("Bubble ${i + 1} and ${j + 1} stacked at dist=$dist", dist > 40f)
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                val overlaps = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+                assertTrue("Bubble ${i + 1} ($a) overlapped ${j + 1} ($b)", !overlaps)
+            }
+        }
+    }
+
+    @Test
+    fun moreThanThreeHighPriorityTasksAndLightTheme_renderWithout2dOverlap() {
+        val work = Category(id = "work", name = "工作", color = 0xFF8587FFL, symbol = "◈", sortOrder = 0)
+        val tasks = (1..6).map { i ->
+            TaskItem(
+                id = "hi-$i",
+                title = "高优事项$i",
+                categoryId = work.id,
+                priority = Priority.HIGH,
+                createdAt = now + i,
+                updatedAt = now + i,
+            )
+        }
+
+        compose.setContent {
+            DriftTheme(darkTheme = false) {
+                DriftNebulaField(
+                    tasks = tasks,
+                    categories = listOf(work),
+                    selectedCategoryKey = work.id,
+                    searchQuery = "",
+                    onSelectCategory = {},
+                    onTaskClick = {},
+                    onToggleComplete = { _, _ -> },
+                    onSetPriority = { _, _ -> },
+                    animateMotion = false,
+                )
+            }
+        }
+
+        val rects = (1..6).map { i ->
+            val node = compose.onNodeWithContentDescription("高优事项$i").fetchSemanticsNode()
+            androidx.compose.ui.geometry.Rect(
+                left = node.positionInRoot.x,
+                top = node.positionInRoot.y,
+                right = node.positionInRoot.x + node.size.width,
+                bottom = node.positionInRoot.y + node.size.height,
+            )
+        }
+        for (i in rects.indices) {
+            for (j in i + 1 until rects.size) {
+                val a = rects[i]
+                val b = rects[j]
+                val overlaps = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+                assertTrue("High bubble ${i + 1} ($a) overlapped ${j + 1} ($b)", !overlaps)
             }
         }
     }

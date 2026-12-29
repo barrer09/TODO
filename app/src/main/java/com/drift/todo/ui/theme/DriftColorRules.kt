@@ -19,6 +19,10 @@ object DriftColorValues {
     const val TEXT: Long = 0xFFEEF4FCL
     const val MUTED: Long = 0xFF9AB0CEL
     const val COMPLETED_TEXT: Long = 0xFF8AA1C0L
+    const val FOG_TEXT: Long = 0xFF8FA6C6L
+    const val FOG_CHECK_RING: Long = 0xFF7B93B4L
+    const val DISABLED_CONTAINER: Long = 0xFF1D2A40L
+    const val DISABLED_TEXT: Long = 0xFF94AAC8L
     const val LINE: Long = 0xFF566E92L
 
     // C7 color roles (Mist & Glass · Dark):
@@ -49,11 +53,15 @@ object DriftLightColorValues {
     const val TEXT: Long = 0xFF152236L
     const val MUTED: Long = 0xFF4D617BL
     const val COMPLETED_TEXT: Long = 0xFF556A84L
+    const val FOG_TEXT: Long = 0xFF4F647EL
+    const val FOG_CHECK_RING: Long = 0xFF5A7290L
+    const val DISABLED_CONTAINER: Long = 0xFFD6E0ECL
+    const val DISABLED_TEXT: Long = 0xFF3E526BL
     const val LINE: Long = 0xFF758AA4L
 
     const val FOCUS: Long = 0xFF1B696EL
     const val ON_FOCUS: Long = 0xFFF7FCFCL
-    const val ALERT: Long = 0xFFC24332L
+    const val ALERT: Long = 0xFFB83929L
     const val VIOLET: Long = 0xFF555E9EL
     const val INFO: Long = 0xFF285F93L
 

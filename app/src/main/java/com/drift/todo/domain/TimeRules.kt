@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
@@ -23,23 +24,47 @@ object TimeRules {
 
     const val UNSCHEDULED_LABEL = "还未安排时间"
 
+    // Safe bounds that prevent LocalDate.ofEpochDay / plusDays(1) / timezone conversion overflow.
+    val MIN_EPOCH_DAY: Long = LocalDate.of(1900, 1, 1).toEpochDay()
+    val MAX_EPOCH_DAY: Long = LocalDate.of(9999, 12, 30).toEpochDay()
+    val MIN_INSTANT_MILLIS: Long = LocalDate.of(1900, 1, 1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val MAX_INSTANT_MILLIS: Long = LocalDate.of(9999, 12, 30).atTime(23, 59, 59).toInstant(ZoneOffset.UTC).toEpochMilli()
+
+    fun isValidEpochDay(day: Long): Boolean = day in MIN_EPOCH_DAY..MAX_EPOCH_DAY
+
+    fun isValidInstant(millis: Long): Boolean = millis in MIN_INSTANT_MILLIS..MAX_INSTANT_MILLIS
+
     /** Applies the storage invariants. Every write path goes through this. */
     fun normalize(task: TaskItem, zone: ZoneId = ZoneId.systemDefault()): TaskItem = when {
-        task.isAllDay -> task.copy(
-            dueAt = null,
-            dueDay = task.dueDay ?: task.dueAt?.let { epochDayOf(it, zone) },
-        )
-        task.dueAt != null -> task.copy(dueAt = task.dueAt, dueDay = epochDayOf(task.dueAt, zone))
-        else -> task.copy(dueAt = null, dueDay = null)
+        task.isAllDay -> {
+            val validDay = task.dueDay?.takeIf(::isValidEpochDay)
+                ?: task.dueAt?.takeIf(::isValidInstant)?.let { epochDayOf(it, zone) }
+            if (validDay != null) {
+                task.copy(dueAt = null, dueDay = validDay, isAllDay = true)
+            } else {
+                task.copy(dueAt = null, dueDay = null, isAllDay = false)
+            }
+        }
+        task.dueAt != null -> {
+            if (isValidInstant(task.dueAt)) {
+                task.copy(dueAt = task.dueAt, dueDay = epochDayOf(task.dueAt, zone), isAllDay = false)
+            } else {
+                task.copy(dueAt = null, dueDay = null, isAllDay = false)
+            }
+        }
+        else -> task.copy(dueAt = null, dueDay = null, isAllDay = false)
     }
 
     fun epochDayOf(millis: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
-        Instant.ofEpochMilli(millis).atZone(zone).toLocalDate().toEpochDay()
+        Instant.ofEpochMilli(millis.coerceIn(MIN_INSTANT_MILLIS, MAX_INSTANT_MILLIS)).atZone(zone).toLocalDate().toEpochDay()
 
     /** The calendar day of the landing point, or null when the task is unscheduled. */
     fun localDateOf(task: TaskItem, zone: ZoneId = ZoneId.systemDefault()): LocalDate? {
-        task.dueDay?.let { return LocalDate.ofEpochDay(it) }
-        task.dueAt?.let { return Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        if (task.isAllDay) {
+            return task.dueDay?.takeIf(::isValidEpochDay)?.let(LocalDate::ofEpochDay)
+        }
+        task.dueAt?.takeIf(::isValidInstant)?.let { return Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        task.dueDay?.takeIf(::isValidEpochDay)?.let { return LocalDate.ofEpochDay(it) }
         return null
     }
 
@@ -49,10 +74,10 @@ object TimeRules {
      */
     fun passesAt(task: TaskItem, zone: ZoneId = ZoneId.systemDefault()): Long? {
         if (task.isAllDay) {
-            val day = task.dueDay ?: return null
+            val day = task.dueDay?.takeIf(::isValidEpochDay) ?: return null
             return LocalDate.ofEpochDay(day).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         }
-        return task.dueAt
+        return task.dueAt?.takeIf(::isValidInstant)
     }
 
     /**
@@ -70,10 +95,11 @@ object TimeRules {
 
     /** Whole days between the landing day and today, or null when there is no landing point. */
     fun overdueDays(task: TaskItem, now: Long, zone: ZoneId = ZoneId.systemDefault()): Int? {
+        if (task.isCompleted) return null
         if (FogRules.isFoggy(task, now)) return null
         val date = localDateOf(task, zone) ?: return null
-        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val days = ChronoUnit.DAYS.between(date, today).toInt()
+        val today = Instant.ofEpochMilli(now.coerceIn(MIN_INSTANT_MILLIS, MAX_INSTANT_MILLIS)).atZone(zone).toLocalDate()
+        val days = ChronoUnit.DAYS.between(date, today).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         return if (days > 0) days else null
     }
 
@@ -109,10 +135,10 @@ object TimeRules {
         zone: ZoneId = ZoneId.systemDefault(),
     ): String {
         if (isAllDay) {
-            val day = dueDay ?: return UNSCHEDULED_LABEL
+            val day = dueDay?.takeIf(::isValidEpochDay) ?: return UNSCHEDULED_LABEL
             return "${LocalDate.ofEpochDay(day).format(DayFormatter)} 整天"
         }
-        val instant = dueAt ?: return UNSCHEDULED_LABEL
+        val instant = dueAt?.takeIf(::isValidInstant) ?: return UNSCHEDULED_LABEL
         val zoned = Instant.ofEpochMilli(instant).atZone(zone)
         return "${zoned.toLocalDate().format(DayFormatter)} ${zoned.toLocalTime().format(TimeFormatter)}"
     }
@@ -120,23 +146,23 @@ object TimeRules {
     /** A compact landing label for dense surfaces such as drifting bubbles. */
     fun dueShortLabel(task: TaskItem, zone: ZoneId = ZoneId.systemDefault()): String? {
         if (task.isAllDay) {
-            val day = task.dueDay ?: return null
+            val day = task.dueDay?.takeIf(::isValidEpochDay) ?: return null
             return "${LocalDate.ofEpochDay(day).format(ShortDayFormatter)} 整天"
         }
-        val dueAt = task.dueAt ?: return null
+        val dueAt = task.dueAt?.takeIf(::isValidInstant) ?: return null
         return Instant.ofEpochMilli(dueAt).atZone(zone).format(ShortFormatter)
     }
 
     /** Comparable landing point used for sorting; all-day tasks sort at the start of their day. */
     fun sortKey(task: TaskItem, zone: ZoneId = ZoneId.systemDefault()): Long? {
         if (task.isAllDay) {
-            val day = task.dueDay ?: return null
+            val day = task.dueDay?.takeIf(::isValidEpochDay) ?: return null
             return LocalDate.ofEpochDay(day).atStartOfDay(zone).toInstant().toEpochMilli()
         }
-        return task.dueAt
+        return task.dueAt?.takeIf(::isValidInstant)
     }
 
     /** Combines a calendar day and a clock time into one instant in the local zone. */
     fun instantOf(epochDay: Long, time: LocalTime, zone: ZoneId = ZoneId.systemDefault()): Long =
-        LocalDate.ofEpochDay(epochDay).atTime(time).atZone(zone).toInstant().toEpochMilli()
+        LocalDate.ofEpochDay(epochDay.coerceIn(MIN_EPOCH_DAY, MAX_EPOCH_DAY)).atTime(time).atZone(zone).toInstant().toEpochMilli()
 }

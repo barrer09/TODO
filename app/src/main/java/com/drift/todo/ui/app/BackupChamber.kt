@@ -84,7 +84,11 @@ internal fun BackupChamber(
                 )
                 .semantics {
                     contentDescription = "包含分类坐标"
-                    stateDescription = if (includeLocations) "已开启" else "未开启"
+                    stateDescription = if (includeLocations) {
+                        "已开启，导出文件包含分类经纬度和地名"
+                    } else {
+                        "未开启，导出文件不包含经纬度和地名"
+                    }
                 }
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -163,12 +167,19 @@ internal suspend fun readBackupDocument(resolver: ContentResolver, uri: Uri): St
         bytes.toString(Charsets.UTF_8)
     }
 
-/** Writes a backup to the document the user picked with the system file picker. */
+/** Writes a backup to the document the user picked with the system file picker, truncating existing content. */
 internal suspend fun writeBackupDocument(resolver: ContentResolver, uri: Uri, text: String) {
     withContext(Dispatchers.IO) {
-        resolver.openOutputStream(uri)?.use { stream ->
-            stream.write(text.toByteArray(Charsets.UTF_8))
-            stream.flush()
+        val stream = try {
+            resolver.openOutputStream(uri, "wt")
+        } catch (_: IllegalArgumentException) {
+            resolver.openOutputStream(uri)
+        } catch (_: UnsupportedOperationException) {
+            resolver.openOutputStream(uri)
         } ?: throw IOException("无法写入这个文件。")
+        stream.use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.flush()
+        }
     }
 }

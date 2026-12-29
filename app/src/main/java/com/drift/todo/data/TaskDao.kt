@@ -46,8 +46,9 @@ internal interface TaskDao {
     suspend fun deleteById(id: String)
 
     @Query(
-        "UPDATE tasks SET completedAt = CASE WHEN :completed THEN COALESCE(completedAt, :now) " +
-            "ELSE NULL END, updatedAt = :now WHERE id = :id",
+        "UPDATE tasks SET completedAt = CASE WHEN :completed = 1 THEN COALESCE(completedAt, :now) " +
+            "ELSE NULL END, updatedAt = :now " +
+            "WHERE id = :id AND ((:completed = 1 AND completedAt IS NULL) OR (:completed = 0 AND completedAt IS NOT NULL))",
     )
     suspend fun setCompleted(id: String, completed: Boolean, now: Long): Int
 

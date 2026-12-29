@@ -13,14 +13,21 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.LocationSnapshot
 import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -30,9 +37,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
 
 interface LocationTracker {
     val location: StateFlow<LocationSnapshot?>
@@ -43,28 +51,55 @@ interface LocationTracker {
 }
 
 class AndroidLocationTracker(
-    private val context: Context,
+    context: Context,
     private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
 ) : LocationTracker {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> },
+    )
+    private val fetchMutex = Mutex()
+    private val publishLock = Any()
+
+    @Volatile
+    private var lastRefreshElapsedMs: Long = -1L
+
     private val _location = MutableStateFlow(loadInitialSnapshot())
     override val location: StateFlow<LocationSnapshot?> = _location.asStateFlow()
 
     private var periodicJob: Job? = null
 
     override fun hasPermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
 
     override fun startPeriodicUpdates() {
+        if (!hasPermission()) {
+            clearCachedLocation()
+            return
+        }
         if (periodicJob?.isActive == true) return
         periodicJob = scope.launch {
             while (isActive) {
-                if (hasPermission()) {
-                    val current = _location.value
-                    val isStale = current == null || (System.currentTimeMillis() - current.updatedAt) >= MIN_REFRESH_AGE_MS
-                    if (isStale) {
-                        fetchCurrentLocation()
+                if (!hasPermission()) {
+                    clearCachedLocation()
+                } else {
+                    val manager = appContext.getSystemService(LocationManager::class.java)
+                    val powerSave = runCatching {
+                        appContext.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+                    }.getOrDefault(false)
+                    if (manager != null && LocationManagerCompat.isLocationEnabled(manager) && !powerSave) {
+                        val current = _location.value
+                        val nowElapsed = SystemClock.elapsedRealtime()
+                        val isStale = when {
+                            current == null -> true
+                            lastRefreshElapsedMs >= 0L -> (nowElapsed - lastRefreshElapsedMs) >= MIN_REFRESH_AGE_MS
+                            else -> abs(System.currentTimeMillis() - current.updatedAt) >= MIN_REFRESH_AGE_MS
+                        }
+                        if (isStale) {
+                            fetchCurrentLocation()
+                        }
                     }
                 }
                 delay(pollIntervalMs)
@@ -77,16 +112,26 @@ class AndroidLocationTracker(
         periodicJob = null
     }
 
-    override suspend fun fetchCurrentLocation(): Result<LocationSnapshot> {
-        if (!hasPermission()) {
-            return Result.failure(SecurityException("Location permission not granted"))
-        }
-        val manager = context.getSystemService(LocationManager::class.java)
-            ?: return Result.failure(IllegalStateException("LocationManager unavailable"))
+    fun close() {
+        stopPeriodicUpdates()
+        scope.cancel()
+    }
 
-        val cached = readBestLastKnownLocation(manager)
-        if (cached != null) {
-            publishSnapshot(withExistingPlaceNameIfClose(cached))
+    override suspend fun fetchCurrentLocation(): Result<LocationSnapshot> = fetchMutex.withLock {
+        if (!hasPermission()) {
+            clearCachedLocation()
+            return@withLock Result.failure(SecurityException("Location permission not granted"))
+        }
+        val manager = appContext.getSystemService(LocationManager::class.java)
+            ?: return@withLock Result.failure(IllegalStateException("LocationManager unavailable"))
+
+        if (!LocationManagerCompat.isLocationEnabled(manager)) {
+            return@withLock Result.failure(IllegalStateException("Location services disabled"))
+        }
+
+        val recentCached = readBestLastKnownLocation(manager, maxAgeMs = MAX_MANUAL_CACHE_AGE_MS)
+        if (recentCached != null) {
+            publishSnapshot(withExistingPlaceNameIfClose(recentCached), forceFresh = false)
         }
 
         val providers = selectProviders(manager)
@@ -98,32 +143,56 @@ class AndroidLocationTracker(
                 updatedAt = System.currentTimeMillis(),
             )
             val resolved = resolvePlaceName(baseSnapshot)
-            publishSnapshot(resolved)
-            return Result.success(resolved)
+            publishSnapshot(resolved, forceFresh = true)
+            lastRefreshElapsedMs = SystemClock.elapsedRealtime()
+            return@withLock Result.success(resolved)
         }
 
-        val fallback = cached?.let { resolvePlaceName(withExistingPlaceNameIfClose(it)) } ?: _location.value
-        return if (fallback != null) {
-            publishSnapshot(fallback)
-            Result.success(fallback)
-        } else {
-            Result.failure(IllegalStateException("Unable to acquire device location"))
+        val fallback = recentCached?.let { resolvePlaceName(withExistingPlaceNameIfClose(it)) }
+        if (fallback != null) {
+            publishSnapshot(fallback, forceFresh = false)
+            lastRefreshElapsedMs = SystemClock.elapsedRealtime()
+            return@withLock Result.success(fallback)
+        }
+        Result.failure(IllegalStateException("Unable to acquire current device location"))
+    }
+
+    private fun clearCachedLocation() {
+        synchronized(publishLock) {
+            _location.value = null
+            lastRefreshElapsedMs = -1L
+            prefs.edit()
+                .remove(KEY_LAT)
+                .remove(KEY_LON)
+                .remove(KEY_UPDATED_AT)
+                .remove(KEY_PLACE_NAME)
+                .apply()
         }
     }
 
     private fun loadInitialSnapshot(): LocationSnapshot? {
-        val persisted = readPersistedSnapshot()
-        val systemCached = if (hasPermission()) {
-            context.getSystemService(LocationManager::class.java)?.let(::readBestLastKnownLocation)
-        } else {
-            null
+        if (!hasPermission()) {
+            clearPersistedOnly()
+            return null
         }
+        val persisted = readPersistedSnapshot()
+        val systemCached = appContext.getSystemService(LocationManager::class.java)
+            ?.let { readBestLastKnownLocation(it, maxAgeMs = MAX_STARTUP_CACHE_AGE_MS) }
         return when {
             persisted == null -> systemCached
             systemCached == null -> persisted
             systemCached.updatedAt >= persisted.updatedAt -> withExistingPlaceNameIfClose(systemCached, persisted)
             else -> persisted
         }
+    }
+
+    private fun clearPersistedOnly() {
+        prefs.edit()
+            .remove(KEY_LAT)
+            .remove(KEY_LON)
+            .remove(KEY_UPDATED_AT)
+            .remove(KEY_PLACE_NAME)
+            .apply()
     }
 
     private fun readPersistedSnapshot(): LocationSnapshot? {
@@ -136,19 +205,26 @@ class AndroidLocationTracker(
         return LocationSnapshot(lat, lon, updatedAt, placeName)
     }
 
-    private fun publishSnapshot(snapshot: LocationSnapshot) {
-        val current = _location.value
-        if (current != null && current.updatedAt > snapshot.updatedAt) return
-        val merged = if (snapshot.placeName == null) withExistingPlaceNameIfClose(snapshot) else snapshot
-        _location.value = merged
-        prefs.edit()
-            .putLong(KEY_LAT, java.lang.Double.doubleToRawLongBits(merged.latitude))
-            .putLong(KEY_LON, java.lang.Double.doubleToRawLongBits(merged.longitude))
-            .putLong(KEY_UPDATED_AT, merged.updatedAt)
-            .apply {
-                if (merged.placeName != null) putString(KEY_PLACE_NAME, merged.placeName) else remove(KEY_PLACE_NAME)
+    private fun publishSnapshot(snapshot: LocationSnapshot, forceFresh: Boolean) {
+        synchronized(publishLock) {
+            val current = _location.value
+            val now = System.currentTimeMillis()
+            val clockRolledBack = current != null && current.updatedAt > now + CLOCK_SKEW_TOLERANCE_MS
+            if (!forceFresh && !clockRolledBack && current != null && current.updatedAt > snapshot.updatedAt) {
+                return
             }
-            .apply()
+            val merged = if (snapshot.placeName == null) withExistingPlaceNameIfClose(snapshot, current) else snapshot
+            if (merged == current) return
+            _location.value = merged
+            prefs.edit()
+                .putLong(KEY_LAT, java.lang.Double.doubleToRawLongBits(merged.latitude))
+                .putLong(KEY_LON, java.lang.Double.doubleToRawLongBits(merged.longitude))
+                .putLong(KEY_UPDATED_AT, merged.updatedAt)
+                .apply {
+                    if (merged.placeName != null) putString(KEY_PLACE_NAME, merged.placeName) else remove(KEY_PLACE_NAME)
+                }
+                .apply()
+        }
     }
 
     private fun withExistingPlaceNameIfClose(
@@ -184,15 +260,24 @@ class AndroidLocationTracker(
     }
 
     private suspend fun reverseGeocode(latitude: Double, longitude: Double): Address? {
-        val geocoder = Geocoder(context, Locale.getDefault())
+        val geocoder = Geocoder(appContext, Locale.getDefault())
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             suspendCancellableCoroutine { continuation ->
-                runCatching {
-                    geocoder.getFromLocation(latitude, longitude, 1) { addresses ->
+                val listener = object : Geocoder.GeocodeListener {
+                    override fun onGeocode(addresses: MutableList<Address>) {
                         if (continuation.isActive) {
                             continuation.resume(addresses.firstOrNull())
                         }
                     }
+
+                    override fun onError(errorMessage: String?) {
+                        if (continuation.isActive) {
+                            continuation.resume(null)
+                        }
+                    }
+                }
+                runCatching {
+                    geocoder.getFromLocation(latitude, longitude, 1, listener)
                 }.onFailure {
                     if (continuation.isActive) continuation.resume(null)
                 }
@@ -229,19 +314,22 @@ class AndroidLocationTracker(
     }
 
     @SuppressLint("MissingPermission")
-    private fun readBestLastKnownLocation(manager: LocationManager): LocationSnapshot? {
+    private fun readBestLastKnownLocation(manager: LocationManager, maxAgeMs: Long): LocationSnapshot? {
         if (!hasPermission()) return null
+        val now = System.currentTimeMillis()
         val candidates = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 add(LocationManager.FUSED_PROVIDER)
             }
             add(LocationManager.NETWORK_PROVIDER)
-            add(LocationManager.PASSIVE_PROVIDER)
         }
         var best: Location? = null
         for (provider in candidates) {
             val loc = runCatching { manager.getLastKnownLocation(provider) }.getOrNull() ?: continue
             if (!LocationRules.isValidCoordinates(loc.latitude, loc.longitude)) continue
+            if (loc.time <= 0L) continue
+            val ageMs = abs(now - loc.time)
+            if (ageMs > maxAgeMs) continue
             if (best == null || loc.time > best.time) {
                 best = loc
             }
@@ -250,7 +338,7 @@ class AndroidLocationTracker(
             LocationSnapshot(
                 latitude = it.latitude,
                 longitude = it.longitude,
-                updatedAt = it.time.takeIf { t -> t > 0L } ?: System.currentTimeMillis(),
+                updatedAt = it.time,
             )
         }
     }
@@ -326,7 +414,7 @@ class AndroidLocationTracker(
                     manager.getCurrentLocation(
                         provider,
                         cancellationSignal,
-                        ContextCompat.getMainExecutor(context),
+                        ContextCompat.getMainExecutor(appContext),
                     ) { location ->
                         if (continuation.isActive) {
                             continuation.resume(location)
@@ -338,14 +426,17 @@ class AndroidLocationTracker(
             } else {
                 val listener = object : LocationListener {
                     override fun onLocationChanged(location: Location) {
-                        manager.removeUpdates(this)
+                        runCatching { manager.removeUpdates(this) }
                         if (continuation.isActive) continuation.resume(location)
                     }
 
                     @Deprecated("Deprecated in Android API 29")
                     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
                     override fun onProviderEnabled(provider: String) = Unit
-                    override fun onProviderDisabled(provider: String) = Unit
+                    override fun onProviderDisabled(provider: String) {
+                        runCatching { manager.removeUpdates(this) }
+                        if (continuation.isActive) continuation.resume(null)
+                    }
                 }
                 continuation.invokeOnCancellation {
                     runCatching { manager.removeUpdates(listener) }
@@ -362,6 +453,9 @@ class AndroidLocationTracker(
     companion object {
         const val DEFAULT_POLL_INTERVAL_MS: Long = 5 * 60 * 1000L
         private const val MIN_REFRESH_AGE_MS: Long = 30 * 1000L
+        private const val MAX_MANUAL_CACHE_AGE_MS: Long = 5 * 60 * 1000L
+        private const val MAX_STARTUP_CACHE_AGE_MS: Long = 24 * 60 * 60 * 1000L
+        private const val CLOCK_SKEW_TOLERANCE_MS: Long = 60 * 1000L
         private const val FUSED_FIX_TIMEOUT_MS: Long = 4_000L
         private const val FALLBACK_FIX_TIMEOUT_MS: Long = 5_000L
         private const val GEOCODE_TIMEOUT_MS: Long = 4_000L

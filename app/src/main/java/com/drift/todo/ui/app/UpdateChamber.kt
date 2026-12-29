@@ -14,37 +14,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.drift.todo.domain.UpdateRelease
 import com.drift.todo.domain.UpdateRules
 import com.drift.todo.ui.theme.LocalDriftPalette
+import com.drift.todo.update.UpdateUiState
 import java.io.File
-
-internal sealed interface UpdateUiState {
-    data object Idle : UpdateUiState
-    data object Checking : UpdateUiState
-    data class UpToDate(val currentVersion: String) : UpdateUiState
-    data class Available(val release: UpdateRelease) : UpdateUiState
-    data class Downloading(
-        val release: UpdateRelease,
-        val downloadedBytes: Long,
-        val totalBytes: Long,
-    ) : UpdateUiState
-
-    data class ReadyToInstall(
-        val release: UpdateRelease,
-        val apkFile: File,
-        val actualSha256: String,
-        val sha256Verified: Boolean,
-    ) : UpdateUiState
-
-    data class Failed(
-        val message: String,
-        val fallbackUrl: String = UpdateRules.RELEASES_PAGE_URL,
-    ) : UpdateUiState
-}
 
 /**
  * The update bay: manual-only version checks against GitHub Releases (barrer09/TODO),
@@ -156,13 +135,21 @@ internal fun UpdateChamber(
                         .height(8.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(Night)
-                        .border(1.dp, Stroke, RoundedCornerShape(999.dp)),
+                        .border(1.dp, Stroke, RoundedCornerShape(999.dp))
+                        .semantics {
+                            progressBarRangeInfo = if (state.totalBytes > 0L) {
+                                ProgressBarRangeInfo(progress, 0f..1f)
+                            } else {
+                                ProgressBarRangeInfo.Indeterminate
+                            }
+                        },
                 ) {
-                    if (progress > 0f) {
+                    val barFraction = if (state.totalBytes > 0L) progress else 0.35f
+                    if (barFraction > 0f) {
                         Box(
                             Modifier
                                 .fillMaxHeight()
-                                .fillMaxWidth(progress)
+                                .fillMaxWidth(barFraction)
                                 .background(Lime),
                         )
                     }

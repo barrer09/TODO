@@ -1,6 +1,7 @@
 package com.drift.todo.data
 
 import com.drift.todo.domain.Category
+import com.drift.todo.domain.LocationRules
 import com.drift.todo.domain.Priority
 import com.drift.todo.domain.TaskItem
 import com.drift.todo.domain.TaskRules
@@ -95,13 +96,13 @@ object DriftBackupCodec {
         val doc = root.stringKeys()
         val format = doc["format"] as? String
         if (format != FORMAT) throw BackupFormatException("这不是漂移的备份文件（format 应为 $FORMAT）。")
-        val version = doc.number("schemaVersion", "备份文件")?.toInt()
+        val version = doc.exactInt("schemaVersion", "备份文件")
             ?: throw BackupFormatException("备份文件缺少 schemaVersion。")
         if (version < 1) throw BackupFormatException("无法识别的 schemaVersion：$version。")
         if (version > SCHEMA_VERSION) {
             throw BackupFormatException("备份来自更新版本的漂移（schemaVersion $version），请先升级应用。")
         }
-        val exportedAt = doc.number("exportedAt", "备份文件")?.toLong()
+        val exportedAt = doc.exactLong("exportedAt", "备份文件")
             ?: throw BackupFormatException("备份文件缺少 exportedAt。")
         val includeLocations = doc["includeLocations"] as? Boolean
             ?: throw BackupFormatException("备份文件缺少 includeLocations。")
@@ -117,6 +118,12 @@ object DriftBackupCodec {
         categories.forEach { category ->
             if (!categoryIds.add(category.id)) {
                 throw BackupFormatException("备份里有两个编号相同的分类：${category.id}。")
+            }
+        }
+        val categoryNames = HashSet<String>()
+        categories.forEach { category ->
+            if (!categoryNames.add(category.name.trim().lowercase(java.util.Locale.ROOT))) {
+                throw BackupFormatException("备份里有两个同名的分类：${category.name}。")
             }
         }
         val tasks = rawTasks.mapIndexed { index, raw -> decodeTask(raw, index) }
@@ -144,17 +151,28 @@ object DriftBackupCodec {
         } catch (error: IllegalArgumentException) {
             throw BackupFormatException("$where 的名称不合法：${error.message}")
         }
-        val color = obj.number("color", where)?.toLong() ?: throw BackupFormatException("$where 缺少 color。")
+        val color = obj.exactLong("color", where) ?: throw BackupFormatException("$where 缺少 color。")
         val symbol = obj.requiredString("symbol", where)
-        val sortOrder = obj.number("sortOrder", where)?.toInt() ?: throw BackupFormatException("$where 缺少 sortOrder。")
+        val sortOrder = obj.exactInt("sortOrder", where) ?: throw BackupFormatException("$where 缺少 sortOrder。")
 
-        val latitude = if (includeLocations) obj.number("latitude", where)?.toDouble() else null
-        val longitude = if (includeLocations) obj.number("longitude", where)?.toDouble() else null
-        val locationLabel = if (includeLocations) obj.optionalString("locationLabel", where) else null
+        val latitude = if (includeLocations) obj.finiteDouble("latitude", where) else null
+        val longitude = if (includeLocations) obj.finiteDouble("longitude", where) else null
+        val rawLocationLabel = if (includeLocations) obj.optionalString("locationLabel", where) else null
         if ((latitude == null) != (longitude == null)) throw BackupFormatException("$where 只带了一半坐标。")
-        if (latitude != null && longitude != null) {
-            if (latitude.isNaN() || latitude < -90.0 || latitude > 90.0) throw BackupFormatException("$where 的纬度不合法。")
-            if (longitude.isNaN() || longitude < -180.0 || longitude > 180.0) throw BackupFormatException("$where 的经度不合法。")
+        val locationLabel = if (latitude != null && longitude != null) {
+            if (!latitude.isFinite() || latitude < -90.0 || latitude > 90.0) {
+                throw BackupFormatException("$where 的纬度不合法。")
+            }
+            if (!longitude.isFinite() || longitude < -180.0 || longitude > 180.0) {
+                throw BackupFormatException("$where 的经度不合法。")
+            }
+            try {
+                LocationRules.normalizeLocationLabel(rawLocationLabel)
+            } catch (error: IllegalArgumentException) {
+                throw BackupFormatException("$where 的位置名称不合法：${error.message}")
+            }
+        } else {
+            null
         }
         return Category(
             id = id,
@@ -185,17 +203,29 @@ object DriftBackupCodec {
         val timeKind = TimeKind.entries.firstOrNull { it.name == timeKindName }
             ?: throw BackupFormatException("$where 的时间含义无法识别：$timeKindName。")
 
+        val dueAt = obj.exactLong("dueAt", where)
+        if (dueAt != null && !TimeRules.isValidInstant(dueAt)) {
+            throw BackupFormatException("$where 的 dueAt 超出有效时间范围。")
+        }
+        val dueDay = obj.exactLong("dueDay", where)
+        if (dueDay != null && !TimeRules.isValidEpochDay(dueDay)) {
+            throw BackupFormatException("$where 的 dueDay 超出有效日期范围。")
+        }
+        val createdAt = obj.exactLong("createdAt", where) ?: throw BackupFormatException("$where 缺少 createdAt。")
+        val updatedAt = obj.exactLong("updatedAt", where) ?: throw BackupFormatException("$where 缺少 updatedAt。")
+        val completedAt = obj.exactLong("completedAt", where)
+
         val task = TaskItem(
             id = id,
             title = title,
             notes = obj.optionalString("notes", where) ?: "",
             categoryId = obj.optionalString("categoryId", where),
             priority = priority,
-            dueAt = obj.number("dueAt", where)?.toLong(),
-            createdAt = obj.number("createdAt", where)?.toLong() ?: throw BackupFormatException("$where 缺少 createdAt。"),
-            updatedAt = obj.number("updatedAt", where)?.toLong() ?: throw BackupFormatException("$where 缺少 updatedAt。"),
-            completedAt = obj.number("completedAt", where)?.toLong(),
-            dueDay = obj.number("dueDay", where)?.toLong(),
+            dueAt = dueAt,
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+            completedAt = completedAt,
+            dueDay = dueDay,
             isAllDay = obj["isAllDay"] as? Boolean ?: throw BackupFormatException("$where 缺少 isAllDay。"),
             timeKind = timeKind,
             isFog = when (val raw = obj["isFog"]) {
@@ -267,12 +297,11 @@ object DriftBackupCodec {
 private fun Any?.asObject(): Map<String, Any?>? = (this as? Map<*, *>)?.stringKeys()
 
 private fun Map<*, *>.stringKeys(): Map<String, Any?> {
-    val out = LinkedHashMap<String, Any?>(size)
-    forEach { (key, value) ->
-        val name = key as? String ?: throw BackupFormatException("JSON 对象的键必须是文字。")
-        out[name] = value
+    if (entries.all { it.key is String }) {
+        @Suppress("UNCHECKED_CAST")
+        return this as Map<String, Any?>
     }
-    return out
+    throw BackupFormatException("JSON 对象的键必须是文字。")
 }
 
 private fun Map<String, Any?>.requiredString(key: String, where: String): String =
@@ -284,15 +313,37 @@ private fun Map<String, Any?>.optionalString(key: String, where: String): String
     else -> throw BackupFormatException("$where 的 $key 不是文字。")
 }
 
-private fun Map<String, Any?>.number(key: String, where: String): Number? = when (val value = this[key]) {
+private fun Map<String, Any?>.exactLong(key: String, where: String): Long? = when (val value = this[key]) {
     null -> null
-    is Number -> value
+    is Long -> value
+    else -> throw BackupFormatException("$where 的 $key 必须是整数。")
+}
+
+private fun Map<String, Any?>.exactInt(key: String, where: String): Int? = when (val value = this[key]) {
+    null -> null
+    is Long -> {
+        if (value !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
+            throw BackupFormatException("$where 的 $key 超出了整数范围。")
+        }
+        value.toInt()
+    }
+    else -> throw BackupFormatException("$where 的 $key 必须是整数。")
+}
+
+private fun Map<String, Any?>.finiteDouble(key: String, where: String): Double? = when (val value = this[key]) {
+    null -> null
+    is Number -> {
+        val d = value.toDouble()
+        if (!d.isFinite()) throw BackupFormatException("$where 的 $key 不是有效数字。")
+        d
+    }
     else -> throw BackupFormatException("$where 的 $key 不是数字。")
 }
 
 /** A small strict reader for the JSON subset we write: objects, arrays, strings, numbers, literals. */
 private class BackupJsonReader(private val source: String) {
     private var position = 0
+    private var nodeCount = 0
 
     fun readDocument(): Any? {
         skipSpace()
@@ -304,6 +355,7 @@ private class BackupJsonReader(private val source: String) {
 
     private fun readValue(depth: Int): Any? {
         if (depth > MAX_DEPTH) fail("JSON 嵌套太深")
+        if (++nodeCount > MAX_NODES) fail("JSON 元素数量过多")
         skipSpace()
         if (position >= source.length) fail("JSON 意外结束")
         return when (val ch = source[position]) {
@@ -382,7 +434,10 @@ private class BackupJsonReader(private val source: String) {
                         'u' -> {
                             if (position + 4 > source.length) fail("不完整的 \\u 转义")
                             val hex = source.substring(position, position + 4)
-                            val code = hex.toIntOrNull(16) ?: fail("不完整的 \\u 转义")
+                            if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                                fail("不完整的 \\u 转义")
+                            }
+                            val code = hex.toInt(16)
                             out.append(code.toChar())
                             position += 4
                         }
@@ -398,25 +453,30 @@ private class BackupJsonReader(private val source: String) {
     private fun readNumber(): Number {
         val start = position
         if (peek() == '-') position++
-        while (position < source.length && source[position].isDigit()) position++
+        val intStart = position
+        while (position < source.length && source[position] in '0'..'9') position++
+        if (position == intStart) fail("数字格式不对")
         var fractional = false
         if (peek() == '.') {
             fractional = true
             position++
-            while (position < source.length && source[position].isDigit()) position++
+            val fracStart = position
+            while (position < source.length && source[position] in '0'..'9') position++
+            if (position == fracStart) fail("数字格式不对")
         }
         if (peek() == 'e' || peek() == 'E') {
             fractional = true
             position++
             if (peek() == '+' || peek() == '-') position++
-            while (position < source.length && source[position].isDigit()) position++
+            val expStart = position
+            while (position < source.length && source[position] in '0'..'9') position++
+            if (position == expStart) fail("数字格式不对")
         }
         val literal = source.substring(start, position)
-        if (literal == "-" || literal == "" || literal.endsWith(".") || literal.endsWith("e") || literal.endsWith("E")) {
-            fail("数字格式不对：$literal")
-        }
         return if (fractional) {
-            literal.toDoubleOrNull() ?: fail("数字格式不对：$literal")
+            val parsed = literal.toDoubleOrNull() ?: fail("数字格式不对：$literal")
+            if (!parsed.isFinite()) fail("数字超出了范围：$literal")
+            parsed
         } else {
             literal.toLongOrNull() ?: fail("数字超出了范围：$literal")
         }
@@ -443,5 +503,6 @@ private class BackupJsonReader(private val source: String) {
 
     private companion object {
         const val MAX_DEPTH = 24
+        const val MAX_NODES = 1_500_000
     }
 }

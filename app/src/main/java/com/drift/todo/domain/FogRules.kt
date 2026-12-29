@@ -20,7 +20,12 @@ object FogRules {
     fun hasDrifted(task: TaskItem, now: Long): Boolean {
         if (task.isCompleted || task.isFog) return false
         if (task.dueAt != null || task.dueDay != null) return false
-        return now - task.updatedAt >= QUIET_MILLIS
+        if (now <= task.updatedAt) return false
+        return if (task.updatedAt <= Long.MAX_VALUE - QUIET_MILLIS) {
+            now >= task.updatedAt + QUIET_MILLIS
+        } else {
+            false
+        }
     }
 
     /** Effective fog: the explicit flag, or the quiet decay. Completed tasks are never in fog. */
@@ -36,6 +41,9 @@ object FogRules {
     fun quietRemaining(task: TaskItem, now: Long): Long? {
         if (task.isCompleted || task.isFog) return null
         if (task.dueAt != null || task.dueDay != null) return null
-        return (task.updatedAt + QUIET_MILLIS - now).coerceAtLeast(0L)
+        if (task.updatedAt > Long.MAX_VALUE - QUIET_MILLIS) return QUIET_MILLIS
+        val driftAt = task.updatedAt + QUIET_MILLIS
+        if (now >= driftAt) return 0L
+        return if (now < 0L && driftAt > Long.MAX_VALUE + now) Long.MAX_VALUE else (driftAt - now)
     }
 }

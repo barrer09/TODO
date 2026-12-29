@@ -41,7 +41,7 @@ app/src/main/java/com/drift/todo/
   presentation/  ViewModel、单向状态与事件、筛选状态恢复
   di/            Hilt 单例依赖注入
   ui/app/        应用编排、专注舱、领域编辑、时间编辑、回收站、备份与迁移、清晰视图
-  ui/field/      两层星环画布（当前主界面）、弧长扩环排布（NebulaRingLayout）、动效预算（DriftMotion）与早期时间原野画布（DriftTaskField）
+  ui/field/      两层星环画布（当前主界面）、弧长扩环排布（NebulaRingLayout）与动效预算（DriftMotion）
   ui/theme/      统一色板、角色色、WCAG 对比度与分类色亮度护栏（DriftColorRules）与字体
   ui/semantics/  读屏文案契约（DriftSemantics）与「减少动效」偏好（DriftPreferences）
 ```
@@ -79,8 +79,8 @@ app/src/main/java/com/drift/todo/
 
 ## 测试与边界
 
-- JVM（60 条）：标题/分类验证、搜索、组合筛选、优先级/日期/完成状态排序、定位距离/匹配规则、时间输入解析，时间语义（整天落点、三种含义的逾期判断、当地日界、到期文案与排序），备份 JSON 编解码（14 条），雾规则（8 条），以及视觉与动效规则（`DriftColorRulesTest` 对比度与分类色亮度护栏、`DriftMotionTest` ≤ 3 持续动画预算与省电/关闭动画/`ON_STOP` 冻结、`NebulaRingLayoutTest` 50 任务弧长装箱不堆叠）。
-- Android 仪器测试（62 条，已在 API 26 模拟器全量通过）：Room 分类唯一性、v1→v2→v3→v4→v5 数据库迁移、分类删除保留任务、默认分类仅初始化一次、完成/撤销恢复、回收站、Compose 关键交互、读屏语义契约、「减少动效」开关、备份与迁移、雾规则，以及逾期冗余文案与 50 任务扩环不堆叠。
+- JVM（88 条）：标题/分类验证、搜索、组合筛选、优先级/日期/完成状态排序、定位距离/匹配规则、时间输入解析，时间语义（整天落点、三种含义的逾期判断、当地日界、到期文案与排序），备份 JSON 编解码（14 条），雾规则（8 条），以及视觉与动效规则（`DriftColorRulesTest` 对比度与分类色亮度护栏、`DriftMotionTest` ≤ 3 持续动画预算与省电/关闭动画/`ON_STOP` 冻结、`NebulaRingLayoutTest` 50 任务弧长装箱不堆叠）。
+- Android 仪器测试（66 条，已在 API 26 模拟器全量通过）：Room 分类唯一性、v1→v2→v3→v4→v5 数据库迁移、分类删除保留任务、默认分类仅初始化一次、完成/撤销恢复、回收站、Compose 关键交互、读屏语义契约、「减少动效」开关、备份与迁移、雾规则，以及逾期冗余文案与 50 任务扩环不堆叠。
 - `assembleDebugAndroidTest` 只编译设备测试，不等于已执行；真正执行以设备测试日志为准。
 
 当前版本没有账号、后端、云同步、系统通知/闹钟提醒、循环任务或附件；有导入导出，但那是你自己拿在手里的明文 JSON 文件，没有云、没有自动同步。时间有三种你自己选的含义——计划（过了只提示「已过计划时间」）、截止与约会（过了算逾期）；也可以只落在某一天（整天），不附会一个时刻。无论哪种，**都不会自动发送提醒**、通知或闹钟。界面保存为显式提交，未保存时退出会询问是否丢弃。任务、分类及分类坐标、定位缓存均仅存于本机，不参与系统云备份或设备迁移；仅声明 `ACCESS_COARSE_LOCATION`（大致位置）用于 2km 领域定位，`INTERNET` 仅用于系统 `Geocoder` 地名解析与你手动触发的 GitHub Releases 更新检查，`REQUEST_INSTALL_PACKAGES` 仅用于应用内下载更新包后调起系统安装器（详见 [docs/privacy-policy.md](docs/privacy-policy.md)）。卸载应用会丢失本机数据，请不要把此原型作为唯一的长期重要资料存储。

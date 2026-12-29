@@ -258,6 +258,55 @@ class DriftBackupCodecTest {
         assertTrue(summary.contains("等 7 件"))
     }
 
+    @Test
+    fun decode_rejectsOutOfRangeDatesFloatsAndInvalidNumbers() {
+        val extremeDueDay = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":false," +
+            "\"categories\":[],\"tasks\":[{\"id\":\"t\",\"title\":\"越界\",\"priority\":\"NORMAL\"," +
+            "\"createdAt\":0,\"updatedAt\":0,\"dueDay\":999999999999,\"isAllDay\":true,\"timeKind\":\"DEADLINE\"}]}"
+        assertRejects("dueDay") { DriftBackupCodec.decode(extremeDueDay) }
+
+        val wrappedSchema = "{\"format\":\"drift.export\",\"schemaVersion\":4294967298,\"exportedAt\":0," +
+            "\"includeLocations\":false,\"categories\":[],\"tasks\":[]}"
+        assertRejects("整数范围") { DriftBackupCodec.decode(wrappedSchema) }
+
+        val floatSchema = "{\"format\":\"drift.export\",\"schemaVersion\":2.9,\"exportedAt\":0," +
+            "\"includeLocations\":false,\"categories\":[],\"tasks\":[]}"
+        assertRejects("整数") { DriftBackupCodec.decode(floatSchema) }
+
+        val infinityUpdated = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":false," +
+            "\"categories\":[],\"tasks\":[{\"id\":\"t\",\"title\":\"x\",\"priority\":\"NORMAL\"," +
+            "\"createdAt\":0,\"updatedAt\":1e999,\"isAllDay\":false,\"timeKind\":\"PLAN\"}]}"
+        assertRejects("超出了范围") { DriftBackupCodec.decode(infinityUpdated) }
+
+        val badUnicode = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":false," +
+            "\"categories\":[],\"tasks\":[{\"id\":\"t\",\"title\":\"\\u+001\",\"priority\":\"NORMAL\"," +
+            "\"createdAt\":0,\"updatedAt\":0,\"isAllDay\":false,\"timeKind\":\"PLAN\"}]}"
+        assertRejects("转义") { DriftBackupCodec.decode(badUnicode) }
+    }
+
+    @Test
+    fun decode_normalizesCategoryLocationLabelAndDropsOrphanLabelWithoutCoords() {
+        val text = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":true," +
+            "\"categories\":[" +
+            "{\"id\":\"c1\",\"name\":\"甲\",\"color\":1,\"symbol\":\"○\",\"sortOrder\":0,\"latitude\":31.2,\"longitude\":121.4,\"locationLabel\":\"  张江  \"}," +
+            "{\"id\":\"c2\",\"name\":\"乙\",\"color\":2,\"symbol\":\"△\",\"sortOrder\":1,\"latitude\":null,\"longitude\":null,\"locationLabel\":\"孤立标签\"}" +
+            "],\"tasks\":[]}"
+
+        val decoded = DriftBackupCodec.decode(text)
+        assertEquals("张江", decoded.categories[0].locationLabel)
+        assertNull(decoded.categories[1].locationLabel)
+    }
+
+    @Test
+    fun decode_rejectsTwoCategoriesWithTheSameNormalizedName() {
+        val text = "{\"format\":\"drift.export\",\"schemaVersion\":2,\"exportedAt\":0,\"includeLocations\":false," +
+            "\"categories\":[" +
+            "{\"id\":\"c1\",\"name\":\"Work\",\"color\":1,\"symbol\":\"o\",\"sortOrder\":0}," +
+            "{\"id\":\"c2\",\"name\":\" work \",\"color\":2,\"symbol\":\"o\",\"sortOrder\":1}" +
+            "],\"tasks\":[]}"
+        assertRejects("同名") { DriftBackupCodec.decode(text) }
+    }
+
     private fun assertRejects(fragment: String, block: () -> Unit) {
         try {
             block()

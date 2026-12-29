@@ -53,6 +53,8 @@ internal fun DriftStructurePage(
     tasks: List<TaskItem>,
     categories: List<Category>,
     busy: Boolean,
+    message: String? = null,
+    isError: Boolean = false,
     onTaskClick: (String) -> Unit,
     onToggleComplete: (String, Boolean) -> Unit,
     onSetPriority: (String, Priority) -> Unit,
@@ -60,12 +62,13 @@ internal fun DriftStructurePage(
     onDismiss: () -> Unit,
 ) {
     val zone = remember { ZoneId.systemDefault() }
-    val now = System.currentTimeMillis()
+    val now = remember(tasks) { System.currentTimeMillis() }
     val palette = LocalDriftPalette.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        SyncDialogSystemBars()
         Column(
             Modifier
                 .fillMaxSize()
@@ -85,10 +88,13 @@ internal fun DriftStructurePage(
                     mono = true,
                     color = Lime,
                     weight = FontWeight.Bold,
-                    modifier = Modifier.semantics { heading() },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
                 )
                 OrbitAction("×", onDismiss, description = "关闭STRUCTURE / 列表视图")
             }
+            OperationNotice(message, isError)
             DriftText("与主界面使用相同的状态和搜索条件。每条都读得出状态、优先级与时间。", size = 13, color = Fog)
             if (tasks.isEmpty()) {
                 DriftText("暂无匹配任务。", color = Fog)
@@ -171,17 +177,21 @@ private fun StructureTaskRow(
             Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
-                .clickable(onClickLabel = DriftSemantics.openTask(task.title), role = Role.Button) { onTaskClick(task.id) }
+                .clickable(enabled = !busy, onClickLabel = DriftSemantics.openTask(task.title), role = Role.Button) {
+                    onTaskClick(task.id)
+                }
                 .semantics {
                     contentDescription = task.title
                     stateDescription = DriftSemantics.taskState(task, categoryName, zone, now)
-                    customActions = DriftSemantics.taskActions(
-                        task = task,
-                        onSetCompleted = { onToggleComplete(task.id, it) },
-                        onSetPriority = { onSetPriority(task.id, it) },
-                        onSetFog = onSetFog?.let { handler -> { fog: Boolean -> handler(task.id, fog) } },
-                        foggy = foggy,
-                    )
+                    if (!busy) {
+                        customActions = DriftSemantics.taskActions(
+                            task = task,
+                            onSetCompleted = { onToggleComplete(task.id, it) },
+                            onSetPriority = { onSetPriority(task.id, it) },
+                            onSetFog = onSetFog?.let { handler -> { fog: Boolean -> handler(task.id, fog) } },
+                            foggy = foggy,
+                        )
+                    }
                 }
                 .padding(vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),

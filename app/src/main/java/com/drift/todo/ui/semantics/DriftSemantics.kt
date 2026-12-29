@@ -32,7 +32,11 @@ internal object DriftSemantics {
 
     fun completion(isCompleted: Boolean): String = if (isCompleted) "已完成" else "未完成"
 
-    fun priority(priority: Priority): String = if (priority == Priority.HIGH) "高" else "普通"
+    fun priority(priority: Priority): String = when (priority) {
+        Priority.HIGH -> "高"
+        Priority.NORMAL -> "普通"
+        Priority.LOW -> "低"
+    }
 
     /** What the landing point means, not just when it is. */
     fun timing(task: TaskItem, zone: ZoneId = ZoneId.systemDefault()): String {
