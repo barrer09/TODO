@@ -5,12 +5,53 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.drift.todo.R
 
-/** Shared ink, not a collection of Material widgets. System fonts retain Chinese fallbacks. */
+/**
+ * Bundled Noto Sans SC (思源黑体, SIL OFL 1.1) variable font covering Light through Bold
+ * on API 26+, paired with OpenType tabular numerals (`tnum`) for crisp date/count alignment.
+ */
+@OptIn(ExperimentalTextApi::class)
+object DriftFonts {
+    const val TABULAR_NUMBERS: String = "tnum"
+
+    val Sans: FontFamily = FontFamily(
+        Font(
+            resId = R.font.noto_sans_sc_vf,
+            weight = FontWeight.Light,
+            variationSettings = FontVariation.Settings(FontVariation.weight(300)),
+        ),
+        Font(
+            resId = R.font.noto_sans_sc_vf,
+            weight = FontWeight.Normal,
+            variationSettings = FontVariation.Settings(FontVariation.weight(400)),
+        ),
+        Font(
+            resId = R.font.noto_sans_sc_vf,
+            weight = FontWeight.Medium,
+            variationSettings = FontVariation.Settings(FontVariation.weight(500)),
+        ),
+        Font(
+            resId = R.font.noto_sans_sc_vf,
+            weight = FontWeight.SemiBold,
+            variationSettings = FontVariation.Settings(FontVariation.weight(600)),
+        ),
+        Font(
+            resId = R.font.noto_sans_sc_vf,
+            weight = FontWeight.Bold,
+            variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+        ),
+    )
+}
+
+/** Shared ink, not a collection of Material widgets. */
 object DriftColors {
     val Background = Color(DriftColorValues.BACKGROUND)
     val CanvasDeep = Color(DriftColorValues.CANVAS_DEEP)
@@ -39,33 +80,86 @@ object DriftColors {
     ): Color = Color(DriftColorRules.guardCategoryColor(argb, surfaceArgb))
 }
 
-private val DriftTypography = Typography(
+private val BaseTypography = Typography()
+
+internal val DriftTypography = Typography(
+    displayLarge = BaseTypography.displayLarge.copy(
+        fontFamily = DriftFonts.Sans,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
+    displayMedium = BaseTypography.displayMedium.copy(
+        fontFamily = DriftFonts.Sans,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
+    displaySmall = BaseTypography.displaySmall.copy(
+        fontFamily = DriftFonts.Sans,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
     headlineLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = DriftFonts.Sans,
         fontWeight = FontWeight.Medium,
         fontSize = 34.sp,
         lineHeight = 42.sp,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
+    headlineMedium = BaseTypography.headlineMedium.copy(
+        fontFamily = DriftFonts.Sans,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
+    headlineSmall = BaseTypography.headlineSmall.copy(
+        fontFamily = DriftFonts.Sans,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
     ),
     titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = DriftFonts.Sans,
         fontWeight = FontWeight.Medium,
         fontSize = 22.sp,
         lineHeight = 30.sp,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = DriftFonts.Sans,
         fontWeight = FontWeight.Medium,
         fontSize = 17.sp,
         lineHeight = 24.sp,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
     ),
-    bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 24.sp),
-    bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 21.sp),
-    bodySmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 18.sp),
+    titleSmall = BaseTypography.titleSmall.copy(
+        fontFamily = DriftFonts.Sans,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = DriftFonts.Sans,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = DriftFonts.Sans,
+        fontSize = 14.sp,
+        lineHeight = 21.sp,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = DriftFonts.Sans,
+        fontSize = 12.sp,
+        lineHeight = 18.sp,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = DriftFonts.Sans,
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 20.sp,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
+    labelMedium = BaseTypography.labelMedium.copy(
+        fontFamily = DriftFonts.Sans,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
+    labelSmall = BaseTypography.labelSmall.copy(
+        fontFamily = DriftFonts.Sans,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
     ),
 )
 

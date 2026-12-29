@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.drift.todo.ui.theme.DriftColors
+import com.drift.todo.ui.theme.DriftFonts
 
 internal val Ink = DriftColors.Text
 internal val Fog = DriftColors.Muted
@@ -74,7 +75,13 @@ internal fun DriftText(
     maxLines = maxLines,
     overflow = overflow,
     softWrap = softWrap,
-    style = TextStyle(color = color, fontSize = size.sp, fontWeight = weight, fontFamily = if (mono) FontFamily.Monospace else FontFamily.SansSerif),
+    style = TextStyle(
+        color = color,
+        fontSize = size.sp,
+        fontWeight = weight,
+        fontFamily = if (mono) FontFamily.Monospace else DriftFonts.Sans,
+        fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+    ),
 )
 
 @Composable
@@ -129,7 +136,13 @@ internal fun SignalInput(
         onValueChange = onValueChange,
         singleLine = singleLine,
         enabled = enabled,
-        textStyle = TextStyle(color = Ink, fontSize = if (big) 26.sp else 16.sp, lineHeight = if (big) 36.sp else 24.sp),
+        textStyle = TextStyle(
+            color = Ink,
+            fontSize = if (big) 26.sp else 16.sp,
+            lineHeight = if (big) 36.sp else 24.sp,
+            fontFamily = DriftFonts.Sans,
+            fontFeatureSettings = DriftFonts.TABULAR_NUMBERS,
+        ),
         cursorBrush = SolidColor(Lime),
         keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Done else ImeAction.Default),
         keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
